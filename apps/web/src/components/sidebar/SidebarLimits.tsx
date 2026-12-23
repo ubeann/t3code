@@ -65,18 +65,25 @@ function providerName(driver: LimitAccount["driver"]): string {
   return providerClients.get(driver)?.label ?? String(driver);
 }
 
-/** An address with a dotted domain. It can hold quoted words, and comments and spaces by its "@". */
-const ADDRESS =
-  /(?:"[^"]*"|\([^()]*\)|[^\s@"()<>])+(?:\s*\([^()]*\))*\s*@\s*(?:\([^()]*\)\s*)*[^\s@"()<>,;]+\.[^\s@"()<>,;]+/g;
+/** A plain address that is a word of its own, with nothing but brackets or commas around it. */
+const PLAIN_ADDRESS = /(?<=^|[\s()<>",;])[^\s@()<>",;]+(?:@[^\s@()<>",;]+)+(?=$|[\s()<>",;])/g;
 
-/** Any label can hold an e-mail address, as proxy accounts' names do. It shows as initials. */
+/**
+ * Any label can hold an e-mail address, as proxy accounts' names do. It shows as initials.
+ * Addresses can also hold quotes, comments and spaces. Where one of those ends is a guess, so then
+ * the whole label shows as initials. "Lee @ Work" stays: its "@" stands alone, before no domain.
+ */
 function withoutEmail(label: string): string {
-  return (
-    label
-      .replace(ADDRESS, (address) => accountInitials(address.replaceAll(/\([^()]*\)|["\s]/g, "")))
-      // Whatever else has an "@" inside a word could still be one.
-      .replace(/\S+@\S+/g, accountInitials)
-  );
+  if (!label.includes("@")) return label;
+  const masked = label.replace(PLAIN_ADDRESS, accountInitials);
+  const at = masked.indexOf("@");
+  if (at < 0) return masked;
+  const domain = masked.slice(at + 1);
+  const attached = /\S@|@\S/.test(masked);
+  if (!attached && !/[\p{L}\p{N}]\.\p{L}{2}/u.test(domain)) return masked;
+  const words = domain.split(/[^\p{L}\p{N}.-]+/u).filter(Boolean);
+  const host = words.find((word) => word.includes(".")) ?? words[0] ?? "";
+  return accountInitials(`${/[\p{L}\p{N}]/u.exec(masked.slice(0, at))?.[0] ?? ""}@${host}`);
 }
 
 function planName({ plan }: LimitAccount): string | null {
