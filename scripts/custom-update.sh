@@ -102,6 +102,10 @@ main() {
 
   step install vp install --frozen-lockfile
 
+  # The vp on PATH can be newer than the one this project pins, and then it refuses to build.
+  local vp="$PWD/node_modules/.bin/vp"
+  [ -x "$vp" ] || die "the install did not add $vp"
+
   # Only what this fork adds or edits: upstream already tested the rest.
   local file sources=() tests=()
   while IFS= read -r file; do
@@ -111,14 +115,14 @@ main() {
 
   local jobs=() job failed=false
   if [ "${#sources[@]}" -gt 0 ]; then
-    step check vp run check "${sources[@]}" &
+    step check "$vp" run check "${sources[@]}" &
     jobs+=($!)
   fi
   if [ "${#tests[@]}" -gt 0 ]; then
-    (cd apps/web && step tests vp test run "${tests[@]}") &
+    (cd apps/web && step tests "$vp" test run "${tests[@]}") &
     jobs+=($!)
   fi
-  (cd apps/web && step build vp build --outDir "$next" --emptyOutDir) &
+  (cd apps/web && step build "$vp" build --outDir "$next" --emptyOutDir) &
   jobs+=($!)
   for job in "${jobs[@]}"; do wait "$job" || failed=true; done
   if $failed; then die "stopped before replacing the frontend."; fi
