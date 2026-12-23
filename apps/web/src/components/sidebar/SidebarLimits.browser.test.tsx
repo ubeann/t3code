@@ -14,11 +14,12 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { SidebarProvider } from "../ui/sidebar";
 import { SidebarLimitsPanel, SidebarLimitsView } from "./SidebarLimits";
 
@@ -176,6 +177,53 @@ it("opens a provider to each profile's plan, limits and resets", async () => {
     element: screen.getByTestId("limits"),
     path: "__screenshots__/sidebar-limits-profiles.png",
   });
+});
+
+it("shows a card with badges, bars and resets on hover", async () => {
+  // Room for the card beside the sidebar.
+  await page.viewport(800, 600);
+  const cursor = (name: string, used: number) =>
+    profile("cursor", name, "Pro", [
+      limit("autoPercentUsed", "monthly", "Cursor Models", used),
+      limit("apiPercentUsed", "monthly", "Other Models", 100),
+    ]);
+  const list = [
+    ...providers.map((provider) => ({ ...provider, accentColor: "#8b5e3c" })),
+    cursor("Work", 10),
+    cursor("Personal", 30),
+  ];
+  await using screen = await render(
+    <SharedTooltipProvider>{view({ list, open: ["claudeAgent"] })}</SharedTooltipProvider>,
+  );
+  const cardOf = async (row: RegExp, title: string) => {
+    await userEvent.hover(screen.getByRole("button", { name: row }));
+    const card = () => document.querySelector<HTMLElement>("[data-limits-card]");
+    await expect.poll(() => card()?.innerText ?? "").toContain(title);
+    return card()!.innerText.replaceAll(/\s+/g, " ").trim();
+  };
+  expect(await cardOf(/^Claude/, "Average")).toBe(
+    "Claude Session Weekly WO Work Team · Fable 2% 100% 40% 4h 42m PE Personal Team · Fable 90% 82% 3h 0m 94% 4d 12h Average 91% 67%",
+  );
+  expect(await cardOf(/^Work/, "Claude · Team")).toBe(
+    "WO Work Claude · Team Session 100% left Not started Weekly 40% left Resets in 4h 42m Fable 2% left Resets in 4h 42m",
+  );
+  const meters = [...document.querySelectorAll<HTMLElement>("[data-limit-meter]")];
+  expect(meters.map(({ style }) => style.width)).toEqual(["100%", "40%", "2%"]);
+  expect(await cardOf(/^Codex/, "Studio")).toBe(
+    "ST Studio Codex · Business Session 94% left Resets in 3h 12m Weekly 96% left Resets in 3d 22h",
+  );
+  expect(await cardOf(/^Antigravity/, "Lab")).toBe(
+    "LA Lab Antigravity · Google Session 20% left Resets in 3h 12m Weekly 5% left Resets in 6d 22h 4h 0m ago",
+  );
+  expect(await cardOf(/^Grok Build/, "Cursor Models")).toBe(
+    "Grok Build WO Work Pro · Cursor Models 90% · Other Models 0% PE Personal Pro · Cursor Models 70% · Other Models 0% Average Cursor Models 80% · Other Models 0%",
+  );
+  // A profile that only has the provider's name needs no badge to tell it apart.
+  const unnamed = profile("codex", "Codex", "ChatGPT Plus Subscription", [
+    limit("primary", "session", "Session", 6, 3.2),
+  ]);
+  await screen.rerender(<SharedTooltipProvider>{view({ list: [unnamed] })}</SharedTooltipProvider>);
+  expect(await cardOf(/^Codex/, "Plus")).toBe("Codex Plus Session 94% left Resets in 3h 12m");
 });
 
 it("counts a spent week as no session, and a passed reset as full", async () => {
