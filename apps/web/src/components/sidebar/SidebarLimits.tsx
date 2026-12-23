@@ -379,72 +379,103 @@ function ProfileCard({
 
 const CARD_GRID = "grid grid-cols-[minmax(0,1fr)_2.75rem_2.75rem] items-center gap-x-2";
 
-/** What hovering a provider shows: its profiles side by side, and their average. */
-function ProviderCard({
-  provider,
-  names,
-  initials,
-}: {
-  readonly provider: ProviderLimits;
-  readonly names: readonly string[];
-  readonly initials: readonly string[];
-}) {
+interface CardProfile {
+  readonly profile: ProfileLimits;
+  readonly name: string;
+  readonly initials: string | null;
+}
+
+function cardProfiles(provider: ProviderLimits): readonly CardProfile[] {
+  const names = profileNames(provider);
+  const initials = profileInitials(provider, names);
+  const [only] = provider.profiles;
+  if (only && provider.profiles.length === 1) {
+    const title = providerName(provider.driver);
+    const own = ownName(only.account);
+    // Without a name of its own, the provider's says enough and its logo needs no badge.
+    if (!own || own === title) return [{ profile: only, name: title, initials: null }];
+  }
+  return provider.profiles.map((profile, index) => ({
+    profile,
+    name: names[index]!,
+    initials: initials[index]!,
+  }));
+}
+
+function CardColumns() {
+  const gt = useGT();
+  return (
+    <>
+      <span className="text-end text-3xs text-muted-foreground">{gt`Session`}</span>
+      <span className="text-end text-3xs text-muted-foreground">{gt`Weekly`}</span>
+    </>
+  );
+}
+
+function CardProfiles({ profiles }: { readonly profiles: readonly CardProfile[] }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();
-  const { driver, profiles, session, weekly, extras } = provider;
-  const columns = session !== null || weekly !== null;
-  const hidden = profiles.length - MAX_CARD_PROFILES;
+  const hidden = profiles.slice(MAX_CARD_PROFILES);
+  const hiddenLow = hidden.filter(({ profile }) => profile.level !== "ok").length;
   return (
-    <span data-limits-card="provider" className="flex w-64 flex-col gap-2.5 py-1">
-      <span className={CARD_GRID}>
-        <span className="truncate font-medium">{providerName(driver)}</span>
-        {columns ? (
-          <>
-            <span className="text-end text-3xs text-muted-foreground">{gt`Session`}</span>
-            <span className="text-end text-3xs text-muted-foreground">{gt`Weekly`}</span>
-          </>
-        ) : null}
-      </span>
-      {profiles.slice(0, MAX_CARD_PROFILES).map((profile, index) => {
-        const { account, staleMs } = profile;
+    <>
+      {profiles.slice(0, MAX_CARD_PROFILES).map(({ profile, name, initials }) => {
+        const { account, session, weekly, extras, staleMs } = profile;
         const plan = shortPlan(account.plan);
         return (
           <span key={account.key} className={cn(CARD_GRID, staleMs !== null && "opacity-60")}>
             <span
-              className={cn(
-                "flex min-w-0 items-center gap-2",
-                !profile.session && !profile.weekly && "col-span-3",
-              )}
+              className={cn("flex min-w-0 items-center gap-2", !session && !weekly && "col-span-3")}
             >
-              <ProfileBadge account={account} name={names[index]!} initials={initials[index]!} />
+              <ProfileBadge account={account} name={name} initials={initials} />
               <span className="flex min-w-0 flex-col">
                 <span dir="auto" className="truncate font-medium">
-                  {names[index]}
+                  {name}
                 </span>
                 <LimitFacts
                   className="text-muted-foreground"
                   facts={[
                     ...(plan ? [{ id: "plan", text: plan }] : []),
                     ...(staleMs === null
-                      ? profile.extras.map((cell) => limitFact(cell, showUsed))
+                      ? extras.map((cell) => limitFact(cell, showUsed))
                       : [{ id: "age", text: gt`${{ duration: formatDuration(staleMs, m) }} ago` }]),
                   ]}
                 />
               </span>
             </span>
-            {profile.session || profile.weekly ? (
+            {session || weekly ? (
               <>
-                <LimitFigure cell={profile.session} inCard />
-                <LimitFigure cell={profile.weekly} inCard />
+                <LimitFigure cell={session} inCard />
+                <LimitFigure cell={weekly} inCard />
               </>
             ) : null}
           </span>
         );
       })}
-      {hidden > 0 ? (
-        <span className="text-3xs text-muted-foreground">{gt`+${{ count: hidden }} more`}</span>
+      {hidden.length > 0 ? (
+        <span className="text-3xs text-muted-foreground">
+          {gt`+${{ count: hidden.length }} more`}
+          {hiddenLow > 0 ? ` · ${gt`${{ count: hiddenLow }} low`}` : null}
+        </span>
       ) : null}
+    </>
+  );
+}
+
+/** What hovering a provider shows: its profiles side by side, and their average. */
+function ProviderCard({ provider }: { readonly provider: ProviderLimits }) {
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  const gt = useGT();
+  const { driver, session, weekly, extras } = provider;
+  const columns = session !== null || weekly !== null;
+  return (
+    <span data-limits-card="provider" className="flex w-64 flex-col gap-2.5 py-1">
+      <span className={CARD_GRID}>
+        <span className="truncate font-medium">{providerName(driver)}</span>
+        {columns ? <CardColumns /> : null}
+      </span>
+      <CardProfiles profiles={cardProfiles(provider)} />
       <span className={cn(CARD_GRID, "border-t pt-2 text-muted-foreground")}>
         <span>{gt`Average`}</span>
         {columns ? (
@@ -465,6 +496,20 @@ function ProviderCard({
           </span>
         )}
       </span>
+    </span>
+  );
+}
+
+/** What hovering the closed header shows: every provider's profiles. */
+function AllLimitsCard({ providers }: { readonly providers: readonly ProviderLimits[] }) {
+  const gt = useGT();
+  return (
+    <span data-limits-card="all" className="flex w-64 flex-col gap-2.5 py-1">
+      <span className={CARD_GRID}>
+        <span className="truncate font-medium">{gt`Usage limits`}</span>
+        {providers.some(({ session, weekly }) => session || weekly) ? <CardColumns /> : null}
+      </span>
+      <CardProfiles profiles={providers.flatMap(cardProfiles)} />
     </span>
   );
 }
@@ -660,7 +705,7 @@ function ProviderGroup({
       <LimitsRow
         heading={gt`${{ name }} · average of ${{ count }}`}
         lines={[...limitLines(provider), ...[low, old].filter((line) => line !== null)]}
-        card={<ProviderCard provider={provider} names={names} initials={initials} />}
+        card={<ProviderCard provider={provider} />}
         stale={staleMs !== null}
         onClick={onToggle}
         aria-expanded={open}
@@ -770,14 +815,22 @@ export function SidebarLimitsView({
   if (providers.length === 0) return null;
   return (
     <section aria-label={gt`Usage limits`} className="@container -mb-1 flex flex-col">
-      <CollapsibleSectionHeader
-        expanded={expanded}
-        aria-controls={expanded ? listId : undefined}
-        onClick={onToggle}
-        accessory={expanded ? undefined : <CollapsedLimits providers={providers} />}
-      >
-        {gt({ context: "sidebar section" })`Limits`}
-      </CollapsibleSectionHeader>
+      <SharedTooltipTrigger
+        disabled={expanded}
+        side="right"
+        align="start"
+        label={<AllLimitsCard providers={providers} />}
+        render={
+          <CollapsibleSectionHeader
+            expanded={expanded}
+            aria-controls={expanded ? listId : undefined}
+            onClick={onToggle}
+            accessory={expanded ? undefined : <CollapsedLimits providers={providers} />}
+          >
+            {gt({ context: "sidebar section" })`Limits`}
+          </CollapsibleSectionHeader>
+        }
+      />
       {expanded ? (
         <div id={listId} className="max-h-[40vh] overflow-y-auto">
           <div

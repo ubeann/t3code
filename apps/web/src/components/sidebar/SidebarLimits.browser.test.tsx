@@ -226,6 +226,35 @@ it("shows a card with badges, bars and resets on hover", async () => {
   expect(await cardOf(/^Codex/, "Plus")).toBe("Codex Plus Session 94% left Resets in 3h 12m");
 });
 
+it("shows every profile when hovering the closed header, and nothing once it is open", async () => {
+  await page.viewport(800, 600);
+  const unnamed = profile("opencode", "OpenCode", "OpenCode Go", [
+    limit("go_weekly", "weekly", "Weekly", 10, 90),
+  ]);
+  const ten = Array.from({ length: 10 }, (_, index) =>
+    profile("codex", `Team ${index}`, "ChatGPT Plus Subscription", [
+      limit("primary", "session", "Session", index === 9 ? 95 : 0, 3.2),
+    ]),
+  );
+  const shown = (list: readonly ServerProvider[], expanded = false) => (
+    <SharedTooltipProvider>{view({ expanded, list: [...list] })}</SharedTooltipProvider>
+  );
+  const card = () => document.querySelector<HTMLElement>('[data-limits-card="all"]');
+  const text = () => card()?.innerText.replaceAll(/\s+/g, " ").trim() ?? "";
+  await using screen = await render(shown([...providers, unnamed]));
+  const header = screen.getByRole("button", { name: /Limits/ });
+  await userEvent.hover(header);
+  await expect
+    .poll(text)
+    .toBe(
+      "Usage limits Session Weekly WO Work Team · Fable 2% 100% 40% 4h 42m PE Personal Team · Fable 90% 82% 3h 0m 94% 4d 12h ST Studio Business 94% 3h 12m 96% 3d 22h LA Lab Google · 4h 0m ago 20% 3h 12m 5% 6d 22h OpenCode OpenCode Go 90% 3d 18h",
+    );
+  await screen.rerender(shown(ten));
+  await expect.poll(text).toMatch(/Team 7 Plus 100% 3h 12m \+2 more · 1 low$/);
+  await screen.rerender(shown(providers, true));
+  await expect.poll(card).toBeNull();
+});
+
 it("counts a spent week as no session, and a passed reset as full", async () => {
   const list = [
     profile("claudeAgent", "Spent", "Claude Team Subscription", [
