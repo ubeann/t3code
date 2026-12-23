@@ -15,7 +15,7 @@ import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { part, plural, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
-import { type ComponentProps, memo, type ReactNode, useId } from "react";
+import { type ComponentProps, memo, type ReactNode, useId, useRef, useState } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -24,6 +24,7 @@ import { cn } from "../../lib/utils";
 import { environmentPresentations } from "../../state/presentation";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "../settings/providerDriverMeta";
+import { redactedPlaceholder } from "../settings/RedactedSensitiveText";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useSidebarMobile } from "../ui/sidebar";
@@ -313,20 +314,25 @@ function ProfileBadge({
   account,
   name,
   initials,
+  className = "w-7",
+  iconClassName,
 }: {
   readonly account: LimitAccount;
   readonly name: string;
+  readonly className?: string;
+  readonly iconClassName?: string;
   /** Absent when the profile has no name of its own, so the logo alone says it all. */
   readonly initials: string | null;
 }) {
   return (
-    <span className="flex w-7 shrink-0 justify-center">
+    <span className={cn("flex shrink-0 justify-center", className)}>
       <ProviderInstanceIcon
         driverKind={account.driver}
         displayName={name}
         accentColor={account.accentColor}
         showBadge={initials !== null}
         badgeText={initials ?? undefined}
+        {...(iconClassName ? { iconClassName } : {})}
         indicatorBackground="var(--popover)"
       />
     </span>
@@ -442,6 +448,48 @@ function LimitsCard({
   );
 }
 
+/**
+ * The account's e-mail address, scrambled and blurred until clicked, and again once its card closes.
+ * RedactedSensitiveText has a tooltip of its own, which would take this card's place.
+ */
+function HiddenEmail({ email }: { readonly email: string }) {
+  const [revealed, setRevealed] = useState(false);
+  const pressedAt = useRef({ x: 0, y: 0 });
+  // A closing card fades out first, and hovering it again brings back the same one.
+  const [hideWithCard] = useState(() => (button: HTMLButtonElement | null) => {
+    const card = button?.closest("[data-slot=tooltip-popup]");
+    if (!card) return;
+    const observer = new MutationObserver(() => setRevealed(false));
+    observer.observe(card, { attributeFilter: ["data-closed"] });
+    return () => observer.disconnect();
+  });
+  return (
+    <button
+      ref={hideWithCard}
+      type="button"
+      data-limits-email
+      // The card is for the pointer only. The Usage page has this for keyboards and screen readers.
+      tabIndex={-1}
+      onMouseDown={(event) => {
+        pressedAt.current = { x: event.clientX, y: event.clientY };
+        if (!revealed) event.preventDefault();
+      }}
+      onClick={(event) => {
+        // Dragging over the address to copy it also ends in a click.
+        const { x, y } = pressedAt.current;
+        if (revealed && Math.hypot(event.clientX - x, event.clientY - y) > 3) return;
+        setRevealed(!revealed);
+      }}
+      className={cn(
+        "cursor-pointer text-start font-mono text-3xs wrap-anywhere text-muted-foreground hover:text-popover-foreground",
+        revealed ? "select-text" : "blur-xs select-none",
+      )}
+    >
+      {revealed ? email : redactedPlaceholder(email)}
+    </button>
+  );
+}
+
 /** What hovering a profile shows: every limit with its bar and reset. */
 function ProfileCard({
   profile,
@@ -463,9 +511,16 @@ function ProfileCard({
     (cell) => cell !== session && cell !== weekly && !extras.includes(cell),
   );
   return (
-    <LimitsCard kind="profile" spoken={limitLines(unsaid)} className="w-52 gap-2">
-      <span className="flex items-center gap-2">
-        <ProfileBadge account={account} name={name} initials={initials} />
+    <LimitsCard kind="profile" spoken={limitLines(unsaid)} className="w-56 gap-2">
+      <span className="flex items-center gap-3">
+        {/* As tall as the lines beside it: three with an e-mail address, two without. */}
+        <ProfileBadge
+          account={account}
+          name={name}
+          initials={initials}
+          className={account.email ? "w-9" : "w-7"}
+          iconClassName={account.email ? "size-9" : "size-7"}
+        />
         <span className="flex min-w-0 flex-col">
           <span dir="auto" className="line-clamp-2 font-medium">
             {name}
@@ -473,6 +528,7 @@ function ProfileCard({
           <span className="line-clamp-2 text-3xs text-muted-foreground">
             {details.filter(Boolean).join(" · ")}
           </span>
+          {account.email ? <HiddenEmail key={account.email} email={account.email} /> : null}
         </span>
       </span>
       {all.map((cell) => (
@@ -584,7 +640,10 @@ function ProfilesCard({
             {gt`Average`}
             <LimitFacts
               className="text-muted-foreground"
-              facts={average.extras.map((cell) => limitFact(cell, showUsed))}
+              // One model's average says little, and each profile above has its own.
+              facts={average.extras
+                .filter(({ someModels }) => !columns || !someModels)
+                .map((cell) => limitFact(cell, showUsed))}
             />
           </span>
           {columns ? (

@@ -23,6 +23,8 @@ export interface LimitCell {
   readonly remaining: number;
   readonly level: LimitLevel;
   readonly resetsInMs: number | null;
+  /** Whether it covers named models only, such as Claude's Fable allowance. */
+  readonly someModels: boolean;
 }
 
 interface LimitFigures {
@@ -82,8 +84,11 @@ function limitFigures(
     // A pool rounds what is left by itself, so deriving it from "used" can be one off.
     const remaining = "members" in window ? window.remainingPercent : remainingPercent(window);
     const countdown = resetCountdown(window, now);
+    const readings = "members" in window ? window.members.map((member) => member.window) : [window];
     return {
       window,
+      someModels:
+        !windowLimitsModel(window, null) || readings.some(({ modelIds }) => modelIds !== undefined),
       remaining,
       level: limitLevel(remaining),
       resetsInMs: countdown?.kind === "in" ? countdown.ms : null,

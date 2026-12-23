@@ -95,11 +95,13 @@ const providers = [
   ),
 ];
 
+const cardEmail = () => document.querySelector<HTMLElement>("[data-limits-email]");
+/** The card's words, without the scrambled e-mail address. */
 const cardText = () =>
-  document
-    .querySelector<HTMLElement>("[data-limits-card]")
-    ?.innerText.replaceAll(/\s+/g, " ")
-    .trim() ?? "";
+  (document.querySelector<HTMLElement>("[data-limits-card]")?.innerText ?? "")
+    .replace(cardEmail()?.innerText ?? "", "")
+    .replaceAll(/\s+/g, " ")
+    .trim();
 
 function view({
   expanded = true,
@@ -203,12 +205,11 @@ it("shows a card with badges, bars and resets on hover", async () => {
   );
   const cardOf = async (row: RegExp, title: string) => {
     await userEvent.hover(screen.getByRole("button", { name: row }));
-    const card = () => document.querySelector<HTMLElement>("[data-limits-card]");
-    await expect.poll(() => card()?.innerText ?? "").toContain(title);
-    return card()!.innerText.replaceAll(/\s+/g, " ").trim();
+    await expect.poll(cardText).toContain(title);
+    return cardText();
   };
   expect(await cardOf(/^Claude/, "Average")).toBe(
-    "Claude Session Weekly WO Work Team · Fable 2% 100% 40% 4h 42m PE Personal Team · Fable 90% 82% 3h 0m 94% 4d 12h Average Fable 46% 91% 67%",
+    "Claude Session Weekly WO Work Team · Fable 2% 100% 40% 4h 42m PE Personal Team · Fable 90% 82% 3h 0m 94% 4d 12h Average 91% 67%",
   );
   expect(await cardOf(/^Work/, "Claude · Team")).toBe(
     "WO Work Claude · Team Session 100% left Not started Weekly 40% left Resets in 4h 42m Fable 2% left Resets in 4h 42m",
@@ -376,6 +377,105 @@ it("says a limit has not started only when nothing was used and no reset is near
     .toBe("WO Work Codex · Plus Session 100% left Resets momentarily Weekly 100% left");
   await screen.rerender(show(old));
   await expect.poll(cardText).toBe("WO Work Codex · Plus Session 100% left 3h 0m ago");
+});
+
+it("shows a profile's e-mail address only while it is clicked open", async () => {
+  await page.viewport(800, 600);
+  const onOpen = vi.fn();
+  await using screen = await render(
+    <SharedTooltipProvider>{view({ onOpen })}</SharedTooltipProvider>,
+  );
+  const codex = screen.getByRole("button", { name: /^Codex/ });
+  const secret = "studio@example.com";
+  await userEvent.hover(codex);
+  await expect.poll(cardText).toContain("Codex · Business");
+  // Scrambled, not only blurred, so the page itself does not hold the address.
+  expect(cardEmail()!.textContent).toHaveLength(secret.length);
+  expect(document.documentElement.innerHTML).not.toContain(secret);
+  await userEvent.click(cardEmail()!);
+  await expect.poll(() => cardEmail()?.textContent).toBe(secret);
+  expect(getComputedStyle(cardEmail()!).filter).toBe("none");
+  await userEvent.click(cardEmail()!);
+  await expect.poll(() => cardEmail()?.textContent).not.toBe(secret);
+  await userEvent.click(cardEmail()!);
+  await expect.poll(() => cardEmail()?.textContent).toBe(secret);
+  await userEvent.hover(screen.getByRole("button", { name: /^Antigravity/ }));
+  await expect.poll(cardText).toContain("Antigravity · Google");
+  await userEvent.hover(codex);
+  await expect.poll(cardText).toContain("Codex · Business");
+  expect(document.documentElement.innerHTML).not.toContain(secret);
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
+it.each([true, false])(
+  "hides a shown e-mail address when its card closes or it changes (shared tooltip: %s)",
+  async (shared) => {
+    await page.viewport(800, 600);
+    const show = (email: string) => {
+      const only = profile("codex", "Studio", "Plus", [
+        limit("primary", "session", "Session", 0, 3.2),
+      ]);
+      const content = view({ list: [{ ...only, auth: { ...only.auth, email } }] });
+      return shared ? <SharedTooltipProvider>{content}</SharedTooltipProvider> : content;
+    };
+    await using screen = await render(show("alice@example.com"));
+    const row = screen.getByRole("button", { name: /^Codex/ });
+    const reveal = async (email: string) => {
+      await userEvent.click(cardEmail()!);
+      await expect.poll(() => cardEmail()?.textContent).toBe(email);
+    };
+    await userEvent.hover(row);
+    await expect.poll(() => cardEmail()).not.toBeNull();
+    await reveal("alice@example.com");
+    await screen.rerender(show("bob@example.com"));
+    await expect.poll(() => cardEmail()?.textContent).toHaveLength("bob@example.com".length);
+    expect(document.documentElement.innerHTML).not.toMatch(/(alice|bob)@example/);
+    await reveal("bob@example.com");
+    // The card stays on the page while it fades out, and hovering again brings the same one back.
+    const popup = document.querySelector<HTMLElement>("[data-slot=tooltip-popup]")!;
+    popup.style.transitionDuration = "60s";
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => popup.hasAttribute("data-closed")).toBe(true);
+    await expect.poll(() => cardEmail()?.textContent).not.toBe("bob@example.com");
+    expect(cardEmail()).not.toBeNull();
+    await userEvent.unhover(row);
+    await userEvent.hover(row);
+    await expect.poll(() => popup.hasAttribute("data-open")).toBe(true);
+    expect(document.documentElement.innerHTML).not.toContain("bob@example.com");
+  },
+);
+
+it("lets a shown e-mail address be selected without hiding it", async () => {
+  await page.viewport(800, 600);
+  await using screen = await render(<SharedTooltipProvider>{view({})}</SharedTooltipProvider>);
+  await userEvent.hover(screen.getByRole("button", { name: /^Codex/ }));
+  await expect.poll(() => cardEmail()).not.toBeNull();
+  await userEvent.click(cardEmail()!);
+  await expect.poll(() => cardEmail()?.textContent).toBe("studio@example.com");
+  const { width, height } = cardEmail()!.getBoundingClientRect();
+  await userEvent.dragAndDrop(cardEmail()!, cardEmail()!, {
+    sourcePosition: { x: 2, y: height / 2 },
+    targetPosition: { x: width - 2, y: height / 2 },
+  });
+  expect(getSelection()!.toString()).toContain("example");
+  expect(cardEmail()!.textContent).toBe("studio@example.com");
+  await userEvent.click(cardEmail()!);
+  await expect.poll(() => cardEmail()?.textContent).not.toBe("studio@example.com");
+});
+
+it("leaves limits for some models out of the average, whichever provider sells them", async () => {
+  await page.viewport(800, 600);
+  const go = (name: string) =>
+    profile("opencode", name, "OpenCode Go", [
+      limit("go_rolling", "session", "Go session", 10, 3),
+      limit("go_weekly", "weekly", "Go weekly", 10, 90),
+      { ...limit("budget", "other", "Kimi budget", 97), modelIds: ["kimi"] },
+    ]);
+  await using screen = await render(
+    <SharedTooltipProvider>{view({ list: [go("Work"), go("Personal")] })}</SharedTooltipProvider>,
+  );
+  await userEvent.hover(screen.getByRole("button", { name: /^OpenCode/ }));
+  await expect.poll(cardText).toMatch(/Kimi budget 3%.*Kimi budget 3%.*Average 90% 90%$/);
 });
 
 it("scrolls a card that is taller than the window", async () => {
