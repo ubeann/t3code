@@ -1,8 +1,10 @@
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
 import {
   collectLimitPools,
+  displayLimitWindows,
   type LimitAccount,
   type LimitPool,
+  type LimitPoolWindow,
   planUsageWindows,
   remainingPercent,
   resetCountdown,
@@ -26,9 +28,9 @@ export interface LimitCell {
 interface LimitFigures {
   readonly session: LimitCell | null;
   readonly weekly: LimitCell | null;
-  /** Limits outside the two columns: one model's allowance, or a second quota running low. */
+  /** Limits outside the two columns that need showing, such as one model's allowance. */
   readonly extras: readonly LimitCell[];
-  /** The account-wide limit that runs out first. The ring shows it. */
+  /** The shared limit that runs out first. The ring shows it. */
   readonly tightest: LimitCell;
 }
 
@@ -45,11 +47,12 @@ export interface ProviderLimits extends LimitFigures {
   /** The worst profile's level, which the average can hide. */
   readonly level: LimitLevel;
   readonly lowProfiles: number;
+  readonly staleProfiles: number;
   /** Set only when no profile has a recent reading. */
   readonly staleMs: number | null;
 }
 
-const LEVEL_RANK: Record<LimitLevel, number> = { ok: 0, low: 1, critical: 2 };
+export const LEVEL_RANK: Record<LimitLevel, number> = { ok: 0, low: 1, critical: 2 };
 
 function limitLevel(remaining: number): LimitLevel {
   if (remaining <= CRITICAL_PERCENT) return "critical";
@@ -63,12 +66,19 @@ function worstLevel(items: ReadonlyArray<{ readonly level: LimitLevel }>): Limit
   );
 }
 
+/** Antigravity sells separate quotas for Gemini and for other models: "gemini-5h", "3p-5h". */
+function quotaFamily(driver: LimitAccount["driver"], { id }: LimitCell["window"]): string {
+  return driver === "antigravity" ? id.replace(/-[^-]+$/, "") : "";
+}
+
 function limitFigures(
-  windows: readonly ServerProviderUsageWindow[],
+  driver: LimitAccount["driver"],
+  windows: ReadonlyArray<ServerProviderUsageWindow | LimitPoolWindow>,
   now: number,
 ): LimitFigures | null {
   const cells = windows.map((window): LimitCell => {
-    const remaining = remainingPercent(window);
+    // A pool rounds what is left by itself, so deriving it from "used" can be one off.
+    const remaining = "members" in window ? window.remainingPercent : remainingPercent(window);
     const countdown = resetCountdown(window, now);
     return {
       window,
@@ -77,41 +87,71 @@ function limitFigures(
       resetsInMs: countdown?.kind === "in" ? countdown.ms : null,
     };
   });
-  const accountWide = cells.filter((cell) => windowLimitsModel(cell.window, null));
-  const session = accountWide.find((cell) => cell.window.kind === "session") ?? null;
-  const weekly =
-    accountWide.find((cell) => cell.window.kind === "weekly") ??
-    accountWide.find((cell) => cell !== session) ??
-    null;
-  const main = [session, weekly].filter((cell) => cell !== null);
-  const [first, ...rest] = main.length > 0 ? main : cells;
-  if (!first) return null;
+  const [main] = cells;
+  if (!main) return null;
+  // Limits that stop every model. Cursor and "other" windows each cover only some of them.
+  const shared = cells.filter(
+    ({ window }) =>
+      driver !== "cursor" &&
+      window.kind !== "other" &&
+      windowLimitsModel(window, null) &&
+      quotaFamily(driver, window) === quotaFamily(driver, main.window),
+  );
+  const session = shared.find((cell) => cell.window.kind === "session") ?? null;
+  const weekly = shared.find((cell) => cell.window.kind === "weekly") ?? null;
+  const tightest = (shared.length > 0 ? shared : cells).reduce((low, cell) =>
+    cell.remaining < low.remaining ? cell : low,
+  );
   return {
     session,
     weekly,
+    tightest,
     extras: cells.filter(
       (cell) =>
         cell !== session &&
         cell !== weekly &&
-        (!windowLimitsModel(cell.window, null) || cell.level !== "ok"),
+        ((!session && !weekly) ||
+          cell === tightest ||
+          cell.level !== "ok" ||
+          !windowLimitsModel(cell.window, null)),
     ),
-    tightest: rest.reduce((low, cell) => (cell.remaining < low.remaining ? cell : low), first),
   };
 }
 
-/** Drops quotas outside the plan, and refills a window whose reset passed after the last read. */
+/** The windows of the account's plan that say something, each with a reading that still holds. */
 function currentAccount(account: LimitAccount, now: number): LimitAccount {
-  const windows = planUsageWindows(account.driver, account.limits.windows).map((window) =>
-    resetCountdown(window, now)?.kind === "now"
-      ? { ...window, usedPercent: 0, resetsAt: undefined }
-      : window,
-  );
-  return { ...account, limits: { ...account.limits, windows } };
+  const { driver, limits } = account;
+  let plan = planUsageWindows(driver, limits.windows);
+  if (driver === "cursor") {
+    // Its total repeats the two allowances, but only for an account that reports them.
+    const shown = collectLimitPools([account], now).flatMap(displayLimitWindows);
+    plan = shown.flatMap(({ id }) => plan.find((window) => window.id === id) ?? []);
+  }
+  // Claude's spend cap is for extra usage, so reaching it does not stop the subscription.
+  const hasClaudePlan =
+    driver === "claudeAgent" && plan.some(({ id }) => id === "five_hour" || id === "seven_day");
+  const hasSession = plan.some(({ kind }) => kind === "session");
+  const checkedAt = Date.parse(limits.checkedAt);
+  // The sidebar's clock moves once a minute, so a new reading can be ahead of it.
+  const latest = Math.max(now, checkedAt || 0);
+  const windows = plan.flatMap((window) => {
+    if (hasClaudePlan && window.id === "monthly_spend") return [];
+    if (resetCountdown(window, latest)?.kind !== "now") return window;
+    const current = { ...window, resetsAt: undefined };
+    if (Date.parse(window.resetsAt ?? "") > checkedAt) {
+      return { ...current, usedPercent: 0 };
+    }
+    // A partial update moves the whole account's read time, so this reading can be from before or
+    // after its reset. Keep it, but do not let a spent week that may be over block the session.
+    return hasSession && window.kind === "weekly" && window.usedPercent >= 100 ? [] : current;
+  });
+  return { ...account, limits: { ...limits, windows } };
 }
 
 function profileLimits(account: LimitAccount, pool: LimitPool, now: number): ProfileLimits | null {
   // The pool's own reading, so a session blocked by a spent week counts as empty here too.
   const figures = limitFigures(
+    pool.driver,
     pool.windows.flatMap(
       (window) => window.members.find((member) => member.account === account)?.window ?? [],
     ),
@@ -142,7 +182,7 @@ export function providerLimits(
     const profiles = current
       .filter((account) => account.driver === pool.driver)
       .flatMap((account) => profileLimits(account, pool, now) ?? []);
-    const figures = limitFigures(pool.windows, now);
+    const figures = limitFigures(pool.driver, pool.windows, now);
     if (!figures || profiles.length === 0) return [];
     const ages = profiles.flatMap(({ staleMs }) => staleMs ?? []);
     return {
@@ -151,6 +191,7 @@ export function providerLimits(
       profiles,
       level: worstLevel(profiles),
       lowProfiles: profiles.filter(({ level }) => level !== "ok").length,
+      staleProfiles: ages.length,
       staleMs: ages.length === profiles.length ? Math.min(...ages) : null,
     };
   });

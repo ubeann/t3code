@@ -5,12 +5,22 @@ import {
   type ServerProvider,
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
-import { SidebarLimitsView } from "./SidebarLimits";
+import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
+import { SidebarProvider } from "../ui/sidebar";
+import { SidebarLimitsPanel, SidebarLimitsView } from "./SidebarLimits";
 
 const now = Date.parse("2026-01-01T12:00:00.000Z");
 const inHours = (hours: number) => new Date(now + hours * 3_600_000).toISOString();
@@ -39,7 +49,7 @@ function profile(
   checkedAt = inHours(-0.1),
 ): ServerProvider {
   return {
-    instanceId: ProviderInstanceId.make(`${driver}_${name.toLowerCase()}`),
+    instanceId: ProviderInstanceId.make(`${driver}_${name.toLowerCase().replaceAll(" ", "_")}`),
     driver: ProviderDriverKind.make(driver),
     displayName: name,
     enabled: true,
@@ -90,9 +100,10 @@ function view({
   list = providers,
   onOpen = vi.fn(),
   onToggleProvider = vi.fn(),
+  width = 256,
 }) {
   return (
-    <div className="dark w-64 bg-sidebar p-2" data-testid="limits">
+    <div className="dark bg-sidebar p-2" style={{ width }} data-testid="limits">
       <SidebarLimitsView
         presentations={
           new Map([
@@ -113,6 +124,15 @@ function view({
   );
 }
 
+const rings = (header: Element) =>
+  [...header.querySelectorAll<HTMLElement>("[aria-hidden]:has(> svg > circle)")].filter(
+    (ring) => ring.offsetWidth > 0,
+  );
+const alerts = (header: Element) =>
+  rings(header).map(
+    (ring) => ring.querySelector("[data-limit-alert]")?.getAttribute("data-limit-alert") ?? null,
+  );
+
 const labels = (elements: readonly Element[]) =>
   elements.map((element) => element.getAttribute("aria-label"));
 
@@ -127,7 +147,7 @@ it("averages a provider's profiles and lists a single profile without a dropdown
     "Antigravity · Lab · Google, Session: 20% left · resets in 3h 12m, Weekly: 5% left · resets in 6d 22h, 4h 0m ago",
   ]);
   expect(
-    rows.elements().map((row) => row.querySelector(".truncate.text-3xs")?.textContent),
+    rows.elements().map((row) => row.querySelector("[data-limit-facts]")?.textContent),
   ).toEqual(["2 profiles · 1 low", "Studio · Business", "4h 0m ago"]);
   await expect.element(rows.nth(0)).toHaveAttribute("aria-expanded", "false");
   await expect.element(rows.nth(1)).not.toHaveAttribute("aria-expanded");
@@ -182,11 +202,196 @@ it("collapses to one ring per provider and hides without any limits", async () =
   expect(screen.getByRole("listitem").elements()).toHaveLength(0);
   const header = screen.getByRole("button", { name: /Limits/ });
   await expect.element(header).toHaveAttribute("aria-expanded", "false");
-  expect(header.element().querySelectorAll("svg circle:first-child")).toHaveLength(3);
+  await expect
+    .element(header)
+    .toHaveAccessibleName(
+      "Limits Claude: 67% left, 1 low; Codex: 94% left; Antigravity: 5% left, 1 low",
+    );
+  // Claude's ring looks fine, so a dot flags the profile it hides. Antigravity's ring is red itself.
+  expect(alerts(header.element())).toEqual(["critical", null, null]);
   await page.screenshot({
     element: screen.getByTestId("limits"),
     path: "__screenshots__/sidebar-limits-collapsed.png",
   });
   await screen.rerender(view({ expanded: false, list: [] }));
   expect(screen.getByRole("button", { name: /Limits/ }).elements()).toHaveLength(0);
+});
+
+it("flags a low profile on the closed ring too", async () => {
+  const claude = (name: string, used: number) =>
+    profile("claudeAgent", name, "Claude Team Subscription", [
+      limit("five_hour", "session", "Session", used),
+    ]);
+  await using screen = await render(
+    view({ expanded: false, list: [claude("Work", 0), claude("Personal", 85)] }),
+  );
+  expect(alerts(screen.getByRole("button", { name: /Limits/ }).element())).toEqual(["low"]);
+});
+
+it("keeps the title and every figure readable in a narrow sidebar", async () => {
+  const six = ["claudeAgent", "codex", "antigravity", "cursor", "opencode", "muse"].map((driver) =>
+    profile(driver, "Work", "Plan", [limit("weekly", "weekly", "Weekly", 40, 100)]),
+  );
+  await using screen = await render(view({ expanded: false, list: six }));
+  const header = screen.getByRole("button", { name: /Limits/ });
+  const title = () => header.element().firstElementChild as HTMLElement;
+  const fits = (element: HTMLElement) => element.scrollWidth <= element.clientWidth;
+  for (const { width, shown, more } of [
+    { width: 256, shown: 4, more: "+2" },
+    { width: 208, shown: 2, more: "+4" },
+  ]) {
+    await screen.rerender(view({ expanded: false, list: six, width }));
+    expect(rings(header.element())).toHaveLength(shown);
+    await expect.element(header.getByText(more)).toBeVisible();
+    expect(fits(title())).toBe(true);
+    expect(fits(header.element() as HTMLElement)).toBe(true);
+  }
+  await screen.rerender(view({ width: 208, open: ["claudeAgent"] }));
+  const rows = screen.getByRole("listitem").getByRole("button").elements();
+  expect(rows).toHaveLength(5);
+  for (const row of rows) {
+    for (const text of row.querySelectorAll<HTMLElement>(".truncate")) {
+      expect(fits(text), text.textContent ?? "").toBe(true);
+    }
+  }
+  const long = [
+    profile("opencode", "Work", "OpenCode Go", [
+      limit("go_rolling", "session", "Go session", 10, 3),
+      limit("go_weekly", "weekly", "Go weekly", 10, 90),
+      limit("go_monthly", "monthly", "Go monthly", 100),
+    ]),
+    profile("cursor", "A profile with quite a long name", "Pro", [
+      limit("autoPercentUsed", "monthly", "Cursor Models", 10),
+      limit("apiPercentUsed", "monthly", "Other Models", 100),
+    ]),
+  ];
+  for (const width of [256, 208]) {
+    await screen.rerender(view({ width, list: long }));
+    const facts = [
+      ...screen.getByTestId("limits").element().querySelectorAll<HTMLElement>("[data-limit-facts]"),
+    ];
+    expect(facts.map((line) => line.textContent)).toEqual([
+      "Work · Go monthly 0%",
+      "A profile with quite a long name · Cursor Models 90% · Other Models 0%",
+    ]);
+    // Only the long name may be cut. A cut limit would hide its percentage.
+    const cut = facts.flatMap((line) =>
+      [...line.querySelectorAll<HTMLElement>("*")].filter(
+        (part) => part.scrollWidth > Math.ceil(part.getBoundingClientRect().width) + 1,
+      ),
+    );
+    expect(cut.every((part) => part.textContent?.startsWith("A profile"))).toBe(true);
+    for (const line of facts) expect(line.scrollWidth).toBeLessThanOrEqual(line.clientWidth);
+  }
+  await page.screenshot({
+    element: screen.getByTestId("limits"),
+    path: "__screenshots__/sidebar-limits-narrow.png",
+  });
+});
+
+it("tells apart profiles that share a name and never shows an e-mail address", async () => {
+  const windows = [limit("primary", "session", "Session", 0)];
+  const checkedAt = inHours(-0.1);
+  const codex = (email: string, id: string, displayName = "Codex") => ({
+    ...profile("codex", "Codex", "ChatGPT Plus Subscription", windows),
+    displayName,
+    instanceId: ProviderInstanceId.make(id),
+    auth: { status: "authenticated" as const, email, label: "ChatGPT Plus Subscription" },
+  });
+  const proxied = (id: string) => ({
+    id,
+    driver: ProviderDriverKind.make("codex"),
+    usageLimits: { checkedAt, windows },
+  });
+  const serverConfig = {
+    providers: [
+      codex("lee@example.com", "codex"),
+      codex("alice@example.com", "codex_2"),
+      codex("alan@example.com", "codex_3"),
+      codex("kim@example.com", "codex_4", "kim@example.com"),
+      codex("sam@example.com", "codex_5", "Codex (AE) 1"),
+    ],
+    usageLimitSources: [
+      {
+        id: "hub",
+        label: "alice@example.com",
+        accounts: [proxied("codex-alice@example.org.json"), proxied("codex-alan@example.org.json")],
+      },
+    ],
+  };
+  await using screen = await render(
+    <SidebarLimitsView
+      presentations={
+        new Map([
+          [EnvironmentId.make("primary"), { entry: { target: { label: "Local" } }, serverConfig }],
+        ]) as never
+      }
+      now={now}
+      expanded
+      openProviders={["codex"]}
+      onToggle={() => {}}
+      onToggleProvider={() => {}}
+      onOpen={() => {}}
+    />,
+  );
+  const profiles = screen.getByRole("list", { name: "Codex" }).getByRole("button");
+  expect(labels(profiles.elements()).map((label) => label?.split(/ · |, /)[0])).toEqual([
+    "Codex (LE)",
+    "Codex (AE) 2",
+    "Codex (AE) 3",
+    "KE",
+    "Codex (AE) 1",
+    "CE 1",
+    "CE 2",
+  ]);
+  expect(document.body.innerHTML).not.toContain("@example");
+});
+
+it("reads the clock as UTC, remembers what is open and opens the Limits page", async () => {
+  using _clock = { [Symbol.dispose]: () => void vi.useRealTimers() };
+  vi.setSystemTime(now);
+  localStorage.clear();
+  saveUsagePagePreferences({ metric: "cost", windowDays: 7 });
+  const presentations = new Map([
+    [
+      EnvironmentId.make("primary"),
+      { entry: { target: { label: "Local" } }, serverConfig: { providers } },
+    ],
+  ]);
+  const history = createMemoryHistory({ initialEntries: ["/"] });
+  const show = () => {
+    const root = createRootRoute({
+      component: () => (
+        <SidebarProvider>
+          <div className="w-64">
+            <SidebarLimitsPanel presentations={presentations} />
+            <Outlet />
+          </div>
+        </SidebarProvider>
+      ),
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([
+        createRoute({ getParentRoute: () => root, path: "/" }),
+        createRoute({ getParentRoute: () => root, path: "/usage" }),
+      ]),
+      history,
+    });
+    return render(<RouterProvider router={router as never} />, { router: false });
+  };
+  {
+    await using screen = await show();
+    await screen.getByRole("button", { name: /Limits/ }).click();
+    await screen.getByRole("button", { name: /^Claude/ }).click();
+    await expect.element(screen.getByRole("button", { name: /^Personal/ })).toBeVisible();
+  }
+  await using screen = await show();
+  const personal = screen.getByRole("button", { name: /^Personal/ });
+  // Off by the machine's own UTC offset when the minute is read as local time.
+  await expect
+    .element(personal)
+    .toHaveAccessibleName(/^Personal · Team, Session: 82% left · resets in 3h 0m,/);
+  await personal.click();
+  await expect.poll(() => history.location.pathname).toBe("/usage");
+  expect(readUsagePagePreferences()).toEqual({ metric: "limits", windowDays: 7 });
 });
