@@ -32,6 +32,8 @@ interface LimitFigures {
   readonly extras: readonly LimitCell[];
   /** The shared limit that runs out first. The ring shows it. */
   readonly tightest: LimitCell;
+  /** Every limit, the two columns first. */
+  readonly all: readonly LimitCell[];
 }
 
 export interface ProfileLimits extends LimitFigures {
@@ -102,10 +104,12 @@ function limitFigures(
   const tightest = (shared.length > 0 ? shared : cells).reduce((low, cell) =>
     cell.remaining < low.remaining ? cell : low,
   );
+  const columns = [session, weekly].filter((cell) => cell !== null);
   return {
     session,
     weekly,
     tightest,
+    all: [...columns, ...cells.filter((cell) => !columns.includes(cell))],
     extras: cells.filter(
       (cell) =>
         cell !== session &&

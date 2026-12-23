@@ -95,6 +95,12 @@ const providers = [
   ),
 ];
 
+const cardText = () =>
+  document
+    .querySelector<HTMLElement>("[data-limits-card]")
+    ?.innerText.replaceAll(/\s+/g, " ")
+    .trim() ?? "";
+
 function view({
   expanded = true,
   open = [] as readonly string[],
@@ -202,7 +208,7 @@ it("shows a card with badges, bars and resets on hover", async () => {
     return card()!.innerText.replaceAll(/\s+/g, " ").trim();
   };
   expect(await cardOf(/^Claude/, "Average")).toBe(
-    "Claude Session Weekly WO Work Team · Fable 2% 100% 40% 4h 42m PE Personal Team · Fable 90% 82% 3h 0m 94% 4d 12h Average 91% 67%",
+    "Claude Session Weekly WO Work Team · Fable 2% 100% 40% 4h 42m PE Personal Team · Fable 90% 82% 3h 0m 94% 4d 12h Average Fable 46% 91% 67%",
   );
   expect(await cardOf(/^Work/, "Claude · Team")).toBe(
     "WO Work Claude · Team Session 100% left Not started Weekly 40% left Resets in 4h 42m Fable 2% left Resets in 4h 42m",
@@ -213,7 +219,7 @@ it("shows a card with badges, bars and resets on hover", async () => {
     "ST Studio Codex · Business Session 94% left Resets in 3h 12m Weekly 96% left Resets in 3d 22h",
   );
   expect(await cardOf(/^Antigravity/, "Lab")).toBe(
-    "LA Lab Antigravity · Google Session 20% left Resets in 3h 12m Weekly 5% left Resets in 6d 22h 4h 0m ago",
+    "LA Lab Antigravity · Google Session 20% left Resets in 3h 12m Weekly 5% left Resets in 6d 22h Claude and GPT session 100% left 4h 0m ago",
   );
   expect(await cardOf(/^Grok Build/, "Cursor Models")).toBe(
     "Grok Build WO Work Pro · Cursor Models 90% · Other Models 0% PE Personal Pro · Cursor Models 70% · Other Models 0% Average Cursor Models 80% · Other Models 0%",
@@ -253,6 +259,186 @@ it("shows every profile when hovering the closed header, and nothing once it is 
   await expect.poll(text).toMatch(/Team 7 Plus 100% 3h 12m \+2 more · 1 low$/);
   await screen.rerender(shown(providers, true));
   await expect.poll(card).toBeNull();
+});
+
+it("keeps e-mail addresses in plan and limit names out of the list and its cards", async () => {
+  await page.viewport(800, 600);
+  const key = profile("cursor", "Work", "Grok Build API key (alice@example.com)", [
+    limit("extra", "other", "alice@example.com quota", 5),
+  ]);
+  await using screen = await render(
+    <SharedTooltipProvider>{view({ list: [key] })}</SharedTooltipProvider>,
+  );
+  await userEvent.hover(screen.getByRole("button", { name: /^Grok Build/ }));
+  await expect.poll(cardText).toMatch(/^WO Work Grok Build · Grok Build API key \(\w+\) \w+ quota/);
+  expect(document.body.innerHTML).not.toContain("@example");
+});
+
+it("keeps every limit in the cards: covered months, averages and old readings", async () => {
+  await page.viewport(800, 700);
+  const go = (name: string, monthly: number) =>
+    profile("opencode", name, "OpenCode Go", [
+      limit("go_rolling", "session", "Go session", 10, 3),
+      limit("go_weekly", "weekly", "Go weekly", 10, 90),
+      limit("go_monthly", "monthly", "Go monthly", monthly, 300),
+    ]);
+  const old = (name: string, used: number) =>
+    profile(
+      "cursor",
+      name,
+      "Pro",
+      [limit("apiPercentUsed", "monthly", "Other Models", used)],
+      inHours(-3),
+    );
+  const list = [go("Work", 100), go("Personal", 92), old("Work", 100), old("Personal", 92)];
+  const show = (shown: ServerProvider[], open: string[] = []) => (
+    <SharedTooltipProvider>{view({ list: shown, open })}</SharedTooltipProvider>
+  );
+  await using screen = await render(show(list));
+  await userEvent.hover(screen.getByRole("button", { name: /^OpenCode/ }));
+  await expect.poll(cardText).toMatch(/Average Go monthly 4% 90% 90%$/);
+  await userEvent.hover(screen.getByRole("button", { name: /^Grok Build/ }));
+  await expect
+    .poll(cardText)
+    .toBe(
+      "Grok Build WO Work Pro · Other Models 0% · 3h 0m ago PE Personal Pro · Other Models 8% · 3h 0m ago Average Other Models 4%",
+    );
+  await screen.rerender(show([go("Work", 5)]));
+  const row = screen.getByRole("button", { name: /^OpenCode/ });
+  // The list only has room for limits that matter now. The card has them all.
+  expect(row.element().textContent).not.toContain("monthly");
+  await userEvent.hover(row);
+  await expect.poll(cardText).toMatch(/Go monthly 95% left Resets in 12d 12h$/i);
+  await expect.element(row).toHaveAccessibleDescription(/^Go monthly: 95% left · resets in 12d/);
+});
+
+it("says a limit has not started only when nothing was used and no reset is near", async () => {
+  await page.viewport(800, 600);
+  const soon = profile("codex", "Work", "ChatGPT Plus Subscription", [
+    limit("primary", "session", "Session", 0, 0.5 / 60),
+    limit("secondary", "weekly", "Weekly", 0.2),
+  ]);
+  const old = profile(
+    "codex",
+    "Work",
+    "ChatGPT Plus Subscription",
+    [limit("primary", "session", "Session", 0)],
+    inHours(-3),
+  );
+  const show = (only: ServerProvider) => (
+    <SharedTooltipProvider>{view({ list: [only] })}</SharedTooltipProvider>
+  );
+  await using screen = await render(show(soon));
+  await userEvent.hover(screen.getByRole("button", { name: /^Codex/ }));
+  await expect
+    .poll(cardText)
+    .toBe("WO Work Codex · Plus Session 100% left Resets momentarily Weekly 100% left");
+  await screen.rerender(show(old));
+  await expect.poll(cardText).toBe("WO Work Codex · Plus Session 100% left 3h 0m ago");
+});
+
+it("scrolls a card that is taller than the window", async () => {
+  await page.viewport(800, 320);
+  const list = Array.from({ length: 10 }, (_, index) =>
+    profile("codex", `Team ${index}`, "Plus", [limit("primary", "session", "Session", 0, 3.2)]),
+  );
+  await using screen = await render(
+    <SharedTooltipProvider>{view({ list, expanded: false })}</SharedTooltipProvider>,
+  );
+  await userEvent.hover(screen.getByRole("button", { name: /Limits/ }));
+  await expect.poll(cardText).toMatch(/\+2 more$/);
+  const card = document.querySelector<HTMLElement>("[data-limits-card]")!;
+  const more = card.lastElementChild!;
+  await expect.poll(() => card.getBoundingClientRect().bottom).toBeLessThanOrEqual(320);
+  expect(card.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+  expect(more.getBoundingClientRect().top).toBeGreaterThan(320);
+  await userEvent.wheel(card, { delta: { y: 1000 } });
+  await expect.poll(() => more.getBoundingClientRect().bottom).toBeLessThanOrEqual(320);
+  expect(cardText()).not.toBe("");
+});
+
+it("gives every profile its own badge and tells screen readers whose limit is whose", async () => {
+  await page.viewport(800, 600);
+  const one = (driver: string, displayName: string, id = displayName) => ({
+    ...profile(driver, id, "Plus", [limit("weekly", "weekly", "Weekly", 60, 72)]),
+    displayName,
+  });
+  const list = [
+    one("codex", "World"),
+    one("codex", "Wolf"),
+    one("codex", "Работа", "Third"),
+    one("codex", "Работы", "Fourth"),
+    one("opencode", "World"),
+  ];
+  await using screen = await render(
+    <SharedTooltipProvider>{view({ list, expanded: false })}</SharedTooltipProvider>,
+  );
+  const header = screen.getByRole("button", { name: /Limits/ });
+  await userEvent.hover(header);
+  await expect
+    .poll(cardText)
+    .toBe(
+      "Usage limits Session Weekly WO World Plus 40% 3d 0h WF Wolf Plus 40% 3d 0h РА Работа Plus 40% 3d 0h РЫ Работы Plus 40% 3d 0h WO World Plus 40% 3d 0h",
+    );
+  await expect
+    .element(header)
+    .toHaveAccessibleDescription(
+      /^Codex · World · Plus, Weekly: 40% left · resets in 3d 0h; .*; OpenCode · World · Plus, Weekly: 40% left · resets in 3d 0h$/,
+    );
+});
+
+it("drops a removed hub account whose key another provider shares", async () => {
+  await page.viewport(800, 600);
+  const checkedAt = inHours(-0.1);
+  const account = (driver: string, used: number, id = "shared") => ({
+    id,
+    driver: ProviderDriverKind.make(driver),
+    email: "lee@example.com",
+    usageLimits: { checkedAt, windows: [limit("weekly", "weekly", "Weekly", used, 72)] },
+  });
+  const show = (accounts: ReturnType<typeof account>[]) => (
+    <SharedTooltipProvider>
+      <div style={{ width: 256 }}>
+        <SidebarLimitsView
+          presentations={
+            new Map([
+              [
+                EnvironmentId.make("primary"),
+                {
+                  entry: { target: { label: "Local" } },
+                  serverConfig: {
+                    providers: [],
+                    usageLimitSources: [{ id: "hub", label: "Hub", accounts }],
+                  },
+                },
+              ],
+            ]) as never
+          }
+          now={now}
+          expanded={false}
+          openProviders={[]}
+          onToggle={() => {}}
+          onToggleProvider={() => {}}
+          onOpen={() => {}}
+        />
+      </div>
+    </SharedTooltipProvider>
+  );
+  const [claude, codex, muse] = [
+    account("claudeAgent", 10),
+    account("codex", 90),
+    account("muse", 30, "other"),
+  ];
+  await using screen = await render(show([claude!, codex!, muse!]));
+  await userEvent.hover(screen.getByRole("button", { name: /Limits/ }));
+  const rows = () => document.querySelectorAll("[data-limits-card] [data-limit-facts]");
+  await expect.poll(() => rows().length).toBe(3);
+  await screen.rerender(show([muse!, claude!]));
+  await expect.poll(cardText).toMatch(/70%.*90%/);
+  expect(rows()).toHaveLength(2);
+  await screen.rerender(show([muse!, codex!]));
+  await expect.poll(cardText).toMatch(/70%.*10%/);
+  expect(rows()).toHaveLength(2);
 });
 
 it("counts a spent week as no session, and a passed reset as full", async () => {

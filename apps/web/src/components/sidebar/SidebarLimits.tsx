@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   normalizeProviderAccentColor,
+  providerInstanceGlyphs,
+  providerInstanceInitials,
   resolveProviderInstanceInitials,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -62,7 +64,12 @@ function providerName(driver: LimitAccount["driver"]): string {
 
 /** Any label can hold an e-mail address, as proxy accounts' names do. It shows as initials. */
 function withoutEmail(label: string): string {
-  return label.replace(/[^\s@]+@[^\s@]+/g, accountInitials);
+  return label.replace(/[^\s@()]+@[^\s@()]+/g, accountInitials);
+}
+
+function planName({ plan }: LimitAccount): string | null {
+  const short = shortPlan(plan);
+  return short && withoutEmail(short);
 }
 
 function ownName({ displayName }: LimitAccount): string | null {
@@ -101,15 +108,37 @@ function profileNames({ driver, profiles }: ProviderLimits): readonly string[] {
   });
 }
 
-/** The two letters on each profile's logo, picked together so that no two are the same. */
+/** The letters on each profile's logo: the model picker's, unless two would be the same. */
 function profileInitials({ driver, profiles }: ProviderLimits, names: readonly string[]) {
+  const own = names.map(providerInstanceInitials);
   const entries = profiles.map(({ account }, index) => ({
     driverKind: driver,
     enabled: true,
     instanceId: account.key,
     displayName: names[index]!,
   }));
-  return entries.map((entry) => resolveProviderInstanceInitials(entry, entries));
+  const resolved = entries.map((entry, index) =>
+    own.indexOf(own[index]!) === own.lastIndexOf(own[index]!)
+      ? own[index]!
+      : resolveProviderInstanceInitials(entry, entries),
+  );
+  const taken = new Set(resolved);
+  return resolved.map((initials, index) => {
+    if (resolved.indexOf(initials) === index) return initials;
+    // Names that start alike usually differ at the end, so try the last letters first.
+    const [first = "", ...rest] = providerInstanceGlyphs(
+      names[index]!.replaceAll(/[^\p{L}\p{N}]/gu, "").toUpperCase(),
+    );
+    let free = rest
+      .toReversed()
+      .map((glyph) => `${first}${glyph}`)
+      .find((pair) => !taken.has(pair));
+    for (let number = 2; !free; number += 1) {
+      if (!taken.has(`${first}${number}`)) free = `${first}${number}`;
+    }
+    taken.add(free);
+    return free;
+  });
 }
 
 const RADIUS = 10.5;
@@ -216,12 +245,12 @@ function useLimitLines(now: number) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();
-  return ({ session, weekly, extras }: Pick<ProfileLimits, "session" | "weekly" | "extras">) =>
-    [session, weekly, ...extras]
+  return (cells: readonly (LimitCell | null)[]) =>
+    cells
       .filter((cell) => cell !== null)
       .map((cell) => {
         const percent = usageLimitDisplayPercent(cell.remaining, showUsed);
-        const label = cell.window.label;
+        const label = withoutEmail(cell.window.label);
         const amount = showUsed
           ? gt`${{ label }}: ${{ percent }}% used`
           : gt`${{ label }}: ${{ percent }}% left`;
@@ -239,7 +268,7 @@ interface Fact {
 
 function limitFact(cell: LimitCell, showUsed: boolean): Fact {
   const percent = usageLimitDisplayPercent(cell.remaining, showUsed);
-  return { id: cell.window.id, text: cell.window.label, percent, level: cell.level };
+  return { id: cell.window.id, text: withoutEmail(cell.window.label), percent, level: cell.level };
 }
 
 /** Wraps, so that a limit's percentage is never cut off by the name before it. */
@@ -294,28 +323,30 @@ function ProfileBadge({
 
 function LimitMeter({
   cell,
+  now,
+  stale,
   driver,
 }: {
   readonly cell: LimitCell;
+  readonly now: number;
+  readonly stale: boolean;
   readonly driver: LimitAccount["driver"];
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();
-  const { window, remaining, level, resetsInMs } = cell;
+  const { window, remaining, level } = cell;
   const percent = usageLimitDisplayPercent(remaining, showUsed);
-  // A session or week starts with its first use, so an untouched one has no reset yet.
-  const untouched = remaining === 100 && (window.kind === "session" || window.kind === "weekly");
+  // A session or week starts with its first use. An old reading cannot say that is still to come.
+  const untouched =
+    !stale && window.usedPercent === 0 && (window.kind === "session" || window.kind === "weekly");
   const reset =
-    resetsInMs !== null
-      ? gt`Resets in ${{ duration: formatDuration(resetsInMs, m) }}`
-      : untouched
-        ? gt({ context: "a usage limit's session or week" })`Not started`
-        : null;
+    formatResetsIn(window, now, m) ??
+    (untouched ? gt({ context: "a usage limit's session or week" })`Not started` : null);
   return (
     <span className="flex flex-col gap-1">
       <span className="flex items-baseline justify-between gap-3">
-        <span className="min-w-0 truncate">{window.label}</span>
+        <span className="min-w-0 truncate">{withoutEmail(window.label)}</span>
         <span className="shrink-0 text-muted-foreground tabular-nums">
           <span
             className={cn(
@@ -338,41 +369,9 @@ function LimitMeter({
           }}
         />
       </span>
-      {reset ? <span className="text-3xs text-muted-foreground">{reset}</span> : null}
-    </span>
-  );
-}
-
-/** What hovering a profile shows: every limit with its bar and reset. */
-function ProfileCard({
-  profile,
-  name,
-  initials,
-  details,
-  age,
-}: {
-  readonly profile: ProfileLimits;
-  readonly name: string;
-  readonly initials: string | null;
-  readonly details: string;
-  readonly age: string | null;
-}) {
-  const { account, session, weekly, extras } = profile;
-  return (
-    <span data-limits-card="profile" className="flex w-52 flex-col gap-2 py-1">
-      <span className="flex items-center gap-2">
-        <ProfileBadge account={account} name={name} initials={initials} />
-        <span className="flex min-w-0 flex-col">
-          <span dir="auto" className="truncate font-medium">
-            {name}
-          </span>
-          <span className="truncate text-3xs text-muted-foreground">{details}</span>
-        </span>
-      </span>
-      {[session, weekly, ...extras].map((cell) =>
-        cell ? <LimitMeter key={cell.window.id} cell={cell} driver={account.driver} /> : null,
-      )}
-      {age ? <span className="text-3xs text-muted-foreground">{age}</span> : null}
+      {reset ? (
+        <span className="text-3xs text-muted-foreground first-letter:uppercase">{reset}</span>
+      ) : null}
     </span>
   );
 }
@@ -382,19 +381,19 @@ const CARD_GRID = "grid grid-cols-[minmax(0,1fr)_2.75rem_2.75rem] items-center g
 interface CardProfile {
   readonly profile: ProfileLimits;
   readonly name: string;
+  /** Null for a provider's only profile when it has no name of its own. */
   readonly initials: string | null;
 }
 
 function cardProfiles(provider: ProviderLimits): readonly CardProfile[] {
-  const names = profileNames(provider);
-  const initials = profileInitials(provider, names);
   const [only] = provider.profiles;
   if (only && provider.profiles.length === 1) {
-    const title = providerName(provider.driver);
+    const name = providerName(provider.driver);
     const own = ownName(only.account);
-    // Without a name of its own, the provider's says enough and its logo needs no badge.
-    if (!own || own === title) return [{ profile: only, name: title, initials: null }];
+    if (!own || own === name) return [{ profile: only, name, initials: null }];
   }
+  const names = profileNames(provider);
+  const initials = profileInitials(provider, names);
   return provider.profiles.map((profile, index) => ({
     profile,
     name: names[index]!,
@@ -402,44 +401,157 @@ function cardProfiles(provider: ProviderLimits): readonly CardProfile[] {
   }));
 }
 
-function CardColumns() {
-  const gt = useGT();
+/** A hover card. Its columns mean nothing read aloud, so screen readers get sentences instead. */
+function LimitsCard({
+  kind,
+  spoken,
+  className,
+  children,
+}: {
+  readonly kind: "profile" | "provider" | "all";
+  readonly spoken: readonly string[];
+  readonly className: string;
+  readonly children: ReactNode;
+}) {
   return (
     <>
-      <span className="text-end text-3xs text-muted-foreground">{gt`Session`}</span>
-      <span className="text-end text-3xs text-muted-foreground">{gt`Weekly`}</span>
+      <span className="sr-only">{spoken.join("; ")}</span>
+      <span
+        aria-hidden
+        data-limits-card={kind}
+        className={cn(
+          "flex max-h-[calc(var(--available-height)-1rem)] flex-col overflow-y-auto overscroll-contain py-1",
+          className,
+        )}
+      >
+        {children}
+      </span>
     </>
   );
 }
 
-function CardProfiles({ profiles }: { readonly profiles: readonly CardProfile[] }) {
+/** What hovering a profile shows: every limit with its bar and reset. */
+function ProfileCard({
+  profile,
+  provider,
+  now,
+}: {
+  readonly profile: ProfileLimits;
+  readonly provider: ProviderLimits;
+  readonly now: number;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const limitLines = useLimitLines(now);
+  const { account, session, weekly, extras, all, staleMs } = profile;
+  const { name, initials } = cardProfiles(provider).find((entry) => entry.profile === profile)!;
+  const details = [initials === null ? null : providerName(account.driver), planName(account)];
+  // The row's own name already says the others.
+  const unsaid = all.filter(
+    (cell) => cell !== session && cell !== weekly && !extras.includes(cell),
+  );
+  return (
+    <LimitsCard kind="profile" spoken={limitLines(unsaid)} className="w-52 gap-2">
+      <span className="flex items-center gap-2">
+        <ProfileBadge account={account} name={name} initials={initials} />
+        <span className="flex min-w-0 flex-col">
+          <span dir="auto" className="line-clamp-2 font-medium">
+            {name}
+          </span>
+          <span className="line-clamp-2 text-3xs text-muted-foreground">
+            {details.filter(Boolean).join(" · ")}
+          </span>
+        </span>
+      </span>
+      {all.map((cell) => (
+        <LimitMeter
+          key={cell.window.id}
+          cell={cell}
+          now={now}
+          stale={staleMs !== null}
+          driver={account.driver}
+        />
+      ))}
+      {staleMs === null ? null : (
+        <span className="text-3xs text-muted-foreground">
+          {gt`${{ duration: formatDuration(staleMs, m) }} ago`}
+        </span>
+      )}
+    </LimitsCard>
+  );
+}
+
+/** Profiles side by side, for a provider or for all of them, with the provider's average. */
+function ProfilesCard({
+  kind,
+  title,
+  providers,
+  average,
+  now,
+}: {
+  readonly kind: "provider" | "all";
+  readonly title: string;
+  readonly providers: readonly ProviderLimits[];
+  readonly average?: ProviderLimits;
+  readonly now: number;
+}) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();
-  const hidden = profiles.slice(MAX_CARD_PROFILES);
+  const limitLines = useLimitLines(now);
+  const entries = providers.flatMap(cardProfiles);
+  const shown = entries.slice(0, MAX_CARD_PROFILES);
+  const hidden = entries.slice(MAX_CARD_PROFILES);
   const hiddenLow = hidden.filter(({ profile }) => profile.level !== "ok").length;
+  const columns = providers.some(({ session, weekly }) => session || weekly);
+  const ago = (staleMs: number) => gt`${{ duration: formatDuration(staleMs, m) }} ago`;
+  const more = [
+    ...(hidden.length > 0 ? [gt`+${{ count: hidden.length }} more`] : []),
+    ...(hiddenLow > 0 ? [gt`${{ count: hiddenLow }} low`] : []),
+  ].join(" · ");
+  const spoken = shown.map(({ profile, name, initials }) => {
+    const { account, session, weekly, extras, staleMs } = profile;
+    const provider = kind === "all" && initials !== null ? providerName(account.driver) : null;
+    return [
+      [provider, name, planName(account)].filter(Boolean).join(" · "),
+      ...limitLines([session, weekly, ...extras]),
+      ...(staleMs === null ? [] : [ago(staleMs)]),
+    ].join(", ");
+  });
   return (
-    <>
-      {profiles.slice(0, MAX_CARD_PROFILES).map(({ profile, name, initials }) => {
+    <LimitsCard kind={kind} spoken={more ? [...spoken, more] : spoken} className="w-64 gap-2.5">
+      <span className={CARD_GRID}>
+        <span className="truncate font-medium">{title}</span>
+        {columns ? (
+          <>
+            <span className="text-end text-3xs text-muted-foreground">{gt`Session`}</span>
+            <span className="text-end text-3xs text-muted-foreground">{gt`Weekly`}</span>
+          </>
+        ) : null}
+      </span>
+      {shown.map(({ profile, name, initials }) => {
         const { account, session, weekly, extras, staleMs } = profile;
-        const plan = shortPlan(account.plan);
+        const plan = planName(account);
         return (
-          <span key={account.key} className={cn(CARD_GRID, staleMs !== null && "opacity-60")}>
+          <span
+            // Hubs can give accounts of two providers the same key.
+            key={`${account.driver}:${account.key}`}
+            className={cn(CARD_GRID, staleMs !== null && "opacity-60")}
+          >
             <span
               className={cn("flex min-w-0 items-center gap-2", !session && !weekly && "col-span-3")}
             >
               <ProfileBadge account={account} name={name} initials={initials} />
               <span className="flex min-w-0 flex-col">
-                <span dir="auto" className="truncate font-medium">
+                <span dir="auto" className="line-clamp-2 font-medium">
                   {name}
                 </span>
                 <LimitFacts
                   className="text-muted-foreground"
                   facts={[
                     ...(plan ? [{ id: "plan", text: plan }] : []),
-                    ...(staleMs === null
-                      ? extras.map((cell) => limitFact(cell, showUsed))
-                      : [{ id: "age", text: gt`${{ duration: formatDuration(staleMs, m) }} ago` }]),
+                    ...extras.map((cell) => limitFact(cell, showUsed)),
+                    ...(staleMs === null ? [] : [{ id: "age", text: ago(staleMs) }]),
                   ]}
                 />
               </span>
@@ -453,64 +565,25 @@ function CardProfiles({ profiles }: { readonly profiles: readonly CardProfile[] 
           </span>
         );
       })}
-      {hidden.length > 0 ? (
-        <span className="text-3xs text-muted-foreground">
-          {gt`+${{ count: hidden.length }} more`}
-          {hiddenLow > 0 ? ` · ${gt`${{ count: hiddenLow }} low`}` : null}
-        </span>
-      ) : null}
-    </>
-  );
-}
-
-/** What hovering a provider shows: its profiles side by side, and their average. */
-function ProviderCard({ provider }: { readonly provider: ProviderLimits }) {
-  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
-  const gt = useGT();
-  const { driver, session, weekly, extras } = provider;
-  const columns = session !== null || weekly !== null;
-  return (
-    <span data-limits-card="provider" className="flex w-64 flex-col gap-2.5 py-1">
-      <span className={CARD_GRID}>
-        <span className="truncate font-medium">{providerName(driver)}</span>
-        {columns ? <CardColumns /> : null}
-      </span>
-      <CardProfiles profiles={cardProfiles(provider)} />
-      <span className={cn(CARD_GRID, "border-t pt-2 text-muted-foreground")}>
-        <span>{gt`Average`}</span>
-        {columns ? (
-          [session, weekly].map((cell, index) => (
-            <span
-              key={index === 0 ? "session" : "weekly"}
-              className="text-end font-semibold tabular-nums"
-            >
-              {cell ? `${usageLimitDisplayPercent(cell.remaining, showUsed)}%` : null}
-            </span>
-          ))
-        ) : (
-          <span className="col-span-3">
+      {more ? <span className="text-3xs text-muted-foreground">{more}</span> : null}
+      {average ? (
+        <span className={cn(CARD_GRID, "border-t pt-2 text-muted-foreground")}>
+          <span className={cn("flex min-w-0 flex-col", !columns && "col-span-3")}>
+            {gt`Average`}
             <LimitFacts
               className="text-muted-foreground"
-              facts={extras.map((cell) => limitFact(cell, showUsed))}
+              facts={average.extras.map((cell) => limitFact(cell, showUsed))}
             />
           </span>
-        )}
-      </span>
-    </span>
-  );
-}
-
-/** What hovering the closed header shows: every provider's profiles. */
-function AllLimitsCard({ providers }: { readonly providers: readonly ProviderLimits[] }) {
-  const gt = useGT();
-  return (
-    <span data-limits-card="all" className="flex w-64 flex-col gap-2.5 py-1">
-      <span className={CARD_GRID}>
-        <span className="truncate font-medium">{gt`Usage limits`}</span>
-        {providers.some(({ session, weekly }) => session || weekly) ? <CardColumns /> : null}
-      </span>
-      <CardProfiles profiles={providers.flatMap(cardProfiles)} />
-    </span>
+          {columns ? (
+            <>
+              <LimitFigure cell={average.session} inCard note="" />
+              <LimitFigure cell={average.weekly} inCard note="" />
+            </>
+          ) : null}
+        </span>
+      ) : null}
+    </LimitsCard>
   );
 }
 
@@ -577,16 +650,13 @@ function LimitsRow({
 function ProfileRow({
   profile,
   name,
-  initials,
   provider,
   now,
   onOpen,
 }: {
   readonly profile: ProfileLimits;
   readonly name: string;
-  readonly initials: string;
-  /** Set when this is the provider's only profile, so one row stands for both. */
-  readonly provider?: ProviderLimits;
+  readonly provider: ProviderLimits;
   readonly now: number;
   readonly onOpen: () => void;
 }) {
@@ -595,15 +665,17 @@ function ProfileRow({
   const m = useMessages();
   const limitLines = useLimitLines(now);
   const { account, session, weekly, extras, staleMs } = profile;
-  const plan = shortPlan(account.plan);
+  // The provider's only profile stands for the provider too.
+  const alone = provider.profiles.length === 1;
+  const plan = planName(account);
   const age = staleMs === null ? null : gt`${{ duration: formatDuration(staleMs, m) }} ago`;
-  const title = provider ? providerName(provider.driver) : name;
-  const own = provider ? ownName(account) : null;
+  const title = alone ? providerName(provider.driver) : name;
+  const own = alone ? ownName(account) : null;
   const lead = own === title ? null : own;
   const limits = extras.map((cell) => limitFact(cell, showUsed));
   // The line has room for two facts, and the tooltip has them all. An old reading matters most.
   const facts = age
-    ? [!provider && plan ? { id: "plan", text: plan } : null, { id: "age", text: age }]
+    ? [!alone && plan ? { id: "plan", text: plan } : null, { id: "age", text: age }]
     : [
         lead ? { id: "name", text: lead } : null,
         plan && !(lead && limits.length > 0) ? { id: "plan", text: plan } : null,
@@ -612,22 +684,12 @@ function ProfileRow({
   return (
     <LimitsRow
       heading={[title, lead, plan].filter(Boolean).join(" · ")}
-      lines={[...limitLines(profile), ...(age ? [age] : [])]}
-      card={
-        <ProfileCard
-          profile={profile}
-          name={lead ?? title}
-          initials={provider && !lead ? null : initials}
-          details={[provider && !lead ? null : providerName(account.driver), plan]
-            .filter(Boolean)
-            .join(" · ")}
-          age={age}
-        />
-      }
+      lines={[...limitLines([session, weekly, ...extras]), ...(age ? [age] : [])]}
+      card={<ProfileCard profile={profile} provider={provider} now={now} />}
       stale={staleMs !== null}
       onClick={onOpen}
       icon={
-        provider ? (
+        alone ? (
           <LimitRing provider={provider} className="@max-[14.5rem]:hidden" />
         ) : (
           <span
@@ -668,19 +730,11 @@ function ProviderGroup({
   const limitLines = useLimitLines(now);
   const { profiles, lowProfiles, level, staleProfiles, staleMs, session, weekly } = provider;
   const names = profileNames(provider);
-  const initials = profileInitials(provider, names);
   const [only] = profiles;
   if (only && profiles.length === 1) {
     return (
       <li className="list-none">
-        <ProfileRow
-          profile={only}
-          name={names[0]!}
-          initials={initials[0]!}
-          provider={provider}
-          now={now}
-          onOpen={onOpen}
-        />
+        <ProfileRow profile={only} name={names[0]!} provider={provider} now={now} onOpen={onOpen} />
       </li>
     );
   }
@@ -704,8 +758,19 @@ function ProviderGroup({
     <li className="list-none">
       <LimitsRow
         heading={gt`${{ name }} · average of ${{ count }}`}
-        lines={[...limitLines(provider), ...[low, old].filter((line) => line !== null)]}
-        card={<ProviderCard provider={provider} />}
+        lines={[
+          ...limitLines([session, weekly, ...provider.extras]),
+          ...[low, old].filter((line) => line !== null),
+        ]}
+        card={
+          <ProfilesCard
+            kind="provider"
+            title={name}
+            providers={[provider]}
+            average={provider}
+            now={now}
+          />
+        }
         stale={staleMs !== null}
         onClick={onToggle}
         aria-expanded={open}
@@ -739,7 +804,7 @@ function ProviderGroup({
               <ProfileRow
                 profile={profile}
                 name={names[index]!}
-                initials={initials[index]!}
+                provider={provider}
                 now={now}
                 onOpen={onOpen}
               />
@@ -819,7 +884,7 @@ export function SidebarLimitsView({
         disabled={expanded}
         side="right"
         align="start"
-        label={<AllLimitsCard providers={providers} />}
+        label={<ProfilesCard kind="all" title={gt`Usage limits`} providers={providers} now={now} />}
         render={
           <CollapsibleSectionHeader
             expanded={expanded}
