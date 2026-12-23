@@ -275,6 +275,37 @@ it("keeps e-mail addresses in plan and limit names out of the list and its cards
   expect(document.body.innerHTML).not.toMatch(/example\.com|alice/);
 });
 
+it.each([
+  ["alice@example.com", "AE"],
+  ["codex-alice@example.org.json", "CE"],
+  ["Work (alice@example.com), personal", "Work (AE), personal"],
+  ["Work <alice@example.com>", "Work <AE>"],
+  ["alice(work)@example.com", "AE"],
+  ["alice@(work)example.com", "AE"],
+  ["alice (work) @ example.com", "AE"],
+  ['"alice smith"@example.com', "AE"],
+  ["alice@localhost", "AL"],
+  ["alice@example.com@hub", "AH"],
+  ["Lee @ Work", "Lee @ Work"],
+  ["Team (old)", "Team (old)"],
+])("names a profile called %s as %s", async (displayName, shown) => {
+  await page.viewport(800, 600);
+  const named = {
+    ...profile("codex", "Codex", "Plus", [limit("primary", "session", "Session", 0, 3.2)]),
+    displayName,
+  };
+  await using screen = await render(
+    <SharedTooltipProvider>{view({ list: [named] })}</SharedTooltipProvider>,
+  );
+  const row = screen.getByRole("button", { name: /^Codex/ });
+  await expect
+    .element(row)
+    .toHaveAccessibleName(`Codex · ${shown} · Plus, Session: 100% left · resets in 3h 12m`);
+  await userEvent.hover(row);
+  await expect.poll(cardText).toContain(`${shown} Codex · Plus`);
+  if (shown !== displayName) expect(document.body.textContent).not.toMatch(/alice|example/);
+});
+
 it("keeps every limit in the cards: covered months, averages and old readings", async () => {
   await page.viewport(800, 700);
   const go = (name: string, monthly: number) =>

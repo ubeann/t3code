@@ -64,13 +64,18 @@ function providerName(driver: LimitAccount["driver"]): string {
   return providerClients.get(driver)?.label ?? String(driver);
 }
 
+/** An address with a dotted domain. It can hold quoted words, and comments and spaces by its "@". */
+const ADDRESS =
+  /(?:"[^"]*"|\([^()]*\)|[^\s@"()<>])+(?:\s*\([^()]*\))*\s*@\s*(?:\([^()]*\)\s*)*[^\s@"()<>,;]+\.[^\s@"()<>,;]+/g;
+
 /** Any label can hold an e-mail address, as proxy accounts' names do. It shows as initials. */
 function withoutEmail(label: string): string {
-  // The whole word goes, since an address can hold brackets too. Only a pair around it stays.
-  return label.replace(/\S+@\S+/g, (word) => {
-    const inner = /^\(([^()]+)\)$/.exec(word)?.[1];
-    return inner ? `(${accountInitials(inner)})` : accountInitials(word);
-  });
+  return (
+    label
+      .replace(ADDRESS, (address) => accountInitials(address.replaceAll(/\([^()]*\)|["\s]/g, "")))
+      // Whatever else has an "@" inside a word could still be one.
+      .replace(/\S+@\S+/g, accountInitials)
+  );
 }
 
 function planName({ plan }: LimitAccount): string | null {
