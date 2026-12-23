@@ -265,13 +265,14 @@ it("keeps e-mail addresses in plan and limit names out of the list and its cards
   await page.viewport(800, 600);
   const key = profile("cursor", "Work", "Grok Build API key (alice@example.com)", [
     limit("extra", "other", "alice@example.com quota", 5),
+    limit("odd", "other", "alice(work)@example.com and alice@(work)example.com", 5),
   ]);
   await using screen = await render(
     <SharedTooltipProvider>{view({ list: [key] })}</SharedTooltipProvider>,
   );
   await userEvent.hover(screen.getByRole("button", { name: /^Grok Build/ }));
-  await expect.poll(cardText).toMatch(/^WO Work Grok Build · Grok Build API key \(\w+\) \w+ quota/);
-  expect(document.body.innerHTML).not.toContain("@example");
+  await expect.poll(cardText).toMatch(/^WO Work Grok Build · Grok Build API key \(AE\) AE quota/);
+  expect(document.body.innerHTML).not.toMatch(/example\.com|alice/);
 });
 
 it("keeps every limit in the cards: covered months, averages and old readings", async () => {
@@ -310,6 +311,15 @@ it("keeps every limit in the cards: covered months, averages and old readings", 
   await userEvent.hover(row);
   await expect.poll(cardText).toMatch(/Go monthly 95% left Resets in 12d 12h$/i);
   await expect.element(row).toHaveAccessibleDescription(/^Go monthly: 95% left · resets in 12d/);
+  // Side by side there is no room for it, but it is still read aloud.
+  await userEvent.unhover(row);
+  await screen.rerender(show([go("Work", 5), go("Personal", 5)]));
+  await userEvent.hover(row);
+  await expect
+    .element(row)
+    .toHaveAccessibleDescription(
+      /^Work · OpenCode Go, .*Go monthly: 95% left · resets in 12d.*; Personal/,
+    );
 });
 
 it("says a limit has not started only when nothing was used and no reset is near", async () => {
@@ -354,7 +364,34 @@ it("scrolls a card that is taller than the window", async () => {
   expect(more.getBoundingClientRect().top).toBeGreaterThan(320);
   await userEvent.wheel(card, { delta: { y: 1000 } });
   await expect.poll(() => more.getBoundingClientRect().bottom).toBeLessThanOrEqual(320);
-  expect(cardText()).not.toBe("");
+  // The next provider's card starts at its own top.
+  const other = list.map((entry, index) => ({
+    ...profile("claudeAgent", `Group ${index}`, "Plus", [...entry.usageLimits!.windows]),
+  }));
+  await screen.rerender(
+    <SharedTooltipProvider>{view({ list: [...other, ...list] })}</SharedTooltipProvider>,
+  );
+  for (const provider of [/^Claude/, /^Codex/]) {
+    await userEvent.hover(screen.getByRole("button", { name: provider }));
+    const shown = () => document.querySelector<HTMLElement>("[data-limits-card]");
+    await expect.poll(cardText).toMatch(provider);
+    expect(shown()!.scrollTop).toBe(0);
+    await userEvent.wheel(shown()!, { delta: { y: 1000 } });
+    await expect.poll(() => shown()!.scrollTop).toBeGreaterThan(0);
+  }
+});
+
+it("scrolls a tall card without the shared tooltip too", async () => {
+  await page.viewport(800, 320);
+  const list = Array.from({ length: 10 }, (_, index) =>
+    profile("codex", `Team ${index}`, "Plus", [limit("primary", "session", "Session", 0, 3.2)]),
+  );
+  await using screen = await render(view({ list, expanded: false }));
+  await userEvent.hover(screen.getByRole("button", { name: /Limits/ }));
+  await expect.poll(cardText).toMatch(/\+2 more$/);
+  const card = document.querySelector<HTMLElement>("[data-limits-card]")!;
+  await userEvent.wheel(card, { delta: { y: 1000 } });
+  await expect.poll(() => card.scrollTop).toBeGreaterThan(0);
 });
 
 it("gives every profile its own badge and tells screen readers whose limit is whose", async () => {
@@ -368,6 +405,8 @@ it("gives every profile its own badge and tells screen readers whose limit is wh
     one("codex", "Wolf"),
     one("codex", "Работа", "Third"),
     one("codex", "Работы", "Fourth"),
+    one("codex", "!!!", "Fifth"),
+    one("codex", "???", "Sixth"),
     one("opencode", "World"),
   ];
   await using screen = await render(
@@ -378,7 +417,7 @@ it("gives every profile its own badge and tells screen readers whose limit is wh
   await expect
     .poll(cardText)
     .toBe(
-      "Usage limits Session Weekly WO World Plus 40% 3d 0h WF Wolf Plus 40% 3d 0h РА Работа Plus 40% 3d 0h РЫ Работы Plus 40% 3d 0h WO World Plus 40% 3d 0h",
+      "Usage limits Session Weekly WO World Plus 40% 3d 0h WF Wolf Plus 40% 3d 0h РА Работа Plus 40% 3d 0h РЫ Работы Plus 40% 3d 0h 1 !!! Plus 40% 3d 0h 2 ??? Plus 40% 3d 0h WO World Plus 40% 3d 0h",
     );
   await expect
     .element(header)

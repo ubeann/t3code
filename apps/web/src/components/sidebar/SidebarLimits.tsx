@@ -49,6 +49,8 @@ const MAX_RINGS = 4;
 const MAX_RINGS_NARROW = 3;
 /** More would not fit beside the sidebar in a small window. */
 const MAX_CARD_PROFILES = 8;
+/** The model picker's initials compare every pair of names, which is slow beyond this. */
+const MAX_PICKER_INITIALS = 20;
 
 type Presentations = Parameters<typeof collectLimitAccounts>[0];
 
@@ -64,7 +66,11 @@ function providerName(driver: LimitAccount["driver"]): string {
 
 /** Any label can hold an e-mail address, as proxy accounts' names do. It shows as initials. */
 function withoutEmail(label: string): string {
-  return label.replace(/[^\s@()]+@[^\s@()]+/g, accountInitials);
+  // The whole word goes, since an address can hold brackets too. Only a pair around it stays.
+  return label.replace(/\S+@\S+/g, (word) => {
+    const inner = /^\(([^()]+)\)$/.exec(word)?.[1];
+    return inner ? `(${accountInitials(inner)})` : accountInitials(word);
+  });
 }
 
 function planName({ plan }: LimitAccount): string | null {
@@ -118,13 +124,14 @@ function profileInitials({ driver, profiles }: ProviderLimits, names: readonly s
     displayName: names[index]!,
   }));
   const resolved = entries.map((entry, index) =>
+    entries.length > MAX_PICKER_INITIALS ||
     own.indexOf(own[index]!) === own.lastIndexOf(own[index]!)
       ? own[index]!
       : resolveProviderInstanceInitials(entry, entries),
   );
   const taken = new Set(resolved);
   return resolved.map((initials, index) => {
-    if (resolved.indexOf(initials) === index) return initials;
+    if (initials && resolved.indexOf(initials) === index) return initials;
     // Names that start alike usually differ at the end, so try the last letters first.
     const [first = "", ...rest] = providerInstanceGlyphs(
       names[index]!.replaceAll(/[^\p{L}\p{N}]/gu, "").toUpperCase(),
@@ -133,7 +140,7 @@ function profileInitials({ driver, profiles }: ProviderLimits, names: readonly s
       .toReversed()
       .map((glyph) => `${first}${glyph}`)
       .find((pair) => !taken.has(pair));
-    for (let number = 2; !free; number += 1) {
+    for (let number = first ? 2 : 1; !free; number += 1) {
       if (!taken.has(`${first}${number}`)) free = `${first}${number}`;
     }
     taken.add(free);
@@ -510,11 +517,11 @@ function ProfilesCard({
     ...(hiddenLow > 0 ? [gt`${{ count: hiddenLow }} low`] : []),
   ].join(" · ");
   const spoken = shown.map(({ profile, name, initials }) => {
-    const { account, session, weekly, extras, staleMs } = profile;
+    const { account, all, staleMs } = profile;
     const provider = kind === "all" && initials !== null ? providerName(account.driver) : null;
     return [
       [provider, name, planName(account)].filter(Boolean).join(" · "),
-      ...limitLines([session, weekly, ...extras]),
+      ...limitLines(all),
       ...(staleMs === null ? [] : [ago(staleMs)]),
     ].join(", ");
   });
@@ -627,6 +634,8 @@ function LimitsRow({
       }
       side="right"
       align="start"
+      // A card taller than the window scrolls, also without the shared tooltip.
+      className="pointer-events-auto"
       label={card}
     >
       {icon}
@@ -685,7 +694,14 @@ function ProfileRow({
     <LimitsRow
       heading={[title, lead, plan].filter(Boolean).join(" · ")}
       lines={[...limitLines([session, weekly, ...extras]), ...(age ? [age] : [])]}
-      card={<ProfileCard profile={profile} provider={provider} now={now} />}
+      card={
+        <ProfileCard
+          key={`${account.driver}:${account.key}`}
+          profile={profile}
+          provider={provider}
+          now={now}
+        />
+      }
       stale={staleMs !== null}
       onClick={onOpen}
       icon={
@@ -764,6 +780,8 @@ function ProviderGroup({
         ]}
         card={
           <ProfilesCard
+            // The next card would otherwise open scrolled as far as this one.
+            key={provider.driver}
             kind="provider"
             title={name}
             providers={[provider]}
@@ -884,7 +902,16 @@ export function SidebarLimitsView({
         disabled={expanded}
         side="right"
         align="start"
-        label={<ProfilesCard kind="all" title={gt`Usage limits`} providers={providers} now={now} />}
+        className="pointer-events-auto"
+        label={
+          <ProfilesCard
+            key="all"
+            kind="all"
+            title={gt`Usage limits`}
+            providers={providers}
+            now={now}
+          />
+        }
         render={
           <CollapsibleSectionHeader
             expanded={expanded}
