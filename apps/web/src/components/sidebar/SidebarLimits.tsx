@@ -26,6 +26,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "../settings/providerDriverMeta";
 import { redactedPlaceholder } from "../settings/RedactedSensitiveText";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
+import { Collapsible, CollapsiblePanel } from "../ui/collapsible";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useSidebarMobile } from "../ui/sidebar";
 import { barColor } from "../usage/UsageLimits";
@@ -161,6 +162,25 @@ function profileInitials({ driver, profiles }: ProviderLimits, names: readonly s
   });
 }
 
+/** What a value was before its latest change. Undefined until it changes while on screen. */
+function useChangedFrom<T extends string | number | null>(value: T): T | undefined {
+  const [seen, setSeen] = useState<{ value: T; from?: T }>({ value });
+  if (seen.value === value) return seen.from;
+  setSeen({ value, from: seen.value });
+  return seen.value;
+}
+
+function QuickPanel({ open, children }: { readonly open: boolean; readonly children: ReactNode }) {
+  return (
+    <Collapsible open={open}>
+      {/* Tab must not land on a row that is about to go. */}
+      <CollapsiblePanel speed="quick" inert={!open}>
+        {children}
+      </CollapsiblePanel>
+    </Collapsible>
+  );
+}
+
 const RADIUS = 10.5;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
@@ -179,6 +199,9 @@ function LimitRing({
   const share = usageLimitDisplayPercent(tightest.remaining, showUsed) / 100;
   const accent = profiles.length === 1 ? profiles[0]?.account.accentColor : undefined;
   const brand = normalizeProviderAccentColor(accent) ?? barColor(driver);
+  const alert =
+    showAlert && LEVEL_RANK[provider.level] > LEVEL_RANK[tightest.level] ? provider.level : null;
+  const newAlert = useChangedFrom(alert) !== undefined;
   return (
     <span
       aria-hidden
@@ -193,30 +216,37 @@ function LimitRing({
           strokeWidth="2"
           className="stroke-sidebar-foreground/12"
         />
-        {share > 0 ? (
-          <circle
-            cx="12"
-            cy="12"
-            r={RADIUS}
-            fill="none"
-            strokeWidth="2"
-            strokeLinecap="round"
-            stroke={tightest.level === "critical" ? "var(--color-error)" : brand}
-            strokeDasharray={`${share * CIRCUMFERENCE} ${CIRCUMFERENCE}`}
-          />
-        ) : null}
+        <circle
+          // Switching between used and left is no change in usage, so the arc does not glide.
+          key={showUsed ? "used" : "left"}
+          cx="12"
+          cy="12"
+          r={RADIUS}
+          fill="none"
+          strokeWidth="2"
+          strokeLinecap="round"
+          stroke={tightest.level === "critical" ? "var(--color-error)" : brand}
+          strokeDasharray={`${share * CIRCUMFERENCE} ${CIRCUMFERENCE}`}
+          className={cn(
+            "transition-[stroke-dasharray,opacity] duration-300 ease-out motion-reduce:transition-none",
+            // An empty arc's round cap would still draw a dot.
+            share <= 0 && "opacity-0",
+          )}
+        />
       </svg>
       <ProviderInstanceIcon
         driverKind={driver}
         displayName={providerName(driver)}
         iconClassName="size-3"
       />
-      {showAlert && LEVEL_RANK[provider.level] > LEVEL_RANK[tightest.level] ? (
+      {alert ? (
         <span
-          data-limit-alert={provider.level}
+          data-limit-alert={alert}
           className={cn(
             "absolute -top-1 -right-1 size-1.5 rounded-full",
-            provider.level === "critical" ? "bg-error" : "bg-warning",
+            alert === "critical" ? "bg-error" : "bg-warning",
+            newAlert &&
+              "transition-transform duration-200 ease-out starting:scale-0 motion-reduce:transition-none",
           )}
         />
       ) : null}
@@ -236,13 +266,21 @@ function LimitFigure({
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const m = useMessages();
-  if (!cell) return <span aria-hidden />;
+  // Tracked as what is left, so that switching between used and left moves nothing.
+  const left = cell && usageLimitDisplayPercent(cell.remaining, false);
+  const from = useChangedFrom(left);
+  if (!cell || left === null) return <span aria-hidden />;
   return (
     <span className="flex flex-col items-end self-start tabular-nums">
       <span
+        key={left}
         className={cn(
           "text-xs font-semibold",
           inCard && cell.level === "ok" ? "text-popover-foreground" : LEVEL_TEXT[cell.level],
+          typeof from === "number" &&
+            "transition-[opacity,translate] duration-150 ease-out starting:opacity-0 motion-reduce:transition-none",
+          typeof from === "number" &&
+            (left < from !== showUsed ? "starting:-translate-y-1" : "starting:translate-y-1"),
         )}
       >
         {usageLimitDisplayPercent(cell.remaining, showUsed)}%
@@ -698,7 +736,7 @@ function LimitsRow({
           type="button"
           aria-label={[heading, ...lines].join(", ")}
           className={cn(
-            "grid w-full cursor-pointer grid-cols-[1.5rem_minmax(0,1fr)_2.75rem_2.75rem] items-center gap-x-2 rounded-md px-2 py-1.5 text-start outline-none @max-[14.5rem]:grid-cols-[minmax(0,1fr)_2.375rem_2.375rem] @max-[14.5rem]:gap-x-1 hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-inset",
+            "grid w-full cursor-pointer grid-cols-[1.5rem_minmax(0,1fr)_2.75rem_2.75rem] items-center gap-x-2 rounded-md px-2 py-1.5 text-start outline-none @max-[14.5rem]:grid-cols-[minmax(0,1fr)_2.375rem_2.375rem] @max-[14.5rem]:gap-x-1 hover:bg-sidebar-row-hover active:bg-sidebar-foreground/12 focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-inset",
             stale && "opacity-60",
           )}
         />
@@ -821,7 +859,14 @@ function ProviderGroup({
   if (only && profiles.length === 1) {
     return (
       <li className="list-none">
-        <ProfileRow profile={only} name={names[0]!} provider={provider} now={now} onOpen={onOpen} />
+        <ProfileRow
+          key={only.account.key}
+          profile={only}
+          name={names[0]!}
+          provider={provider}
+          now={now}
+          onOpen={onOpen}
+        />
       </li>
     );
   }
@@ -871,7 +916,7 @@ function ProviderGroup({
             <ChevronDownIcon
               aria-hidden
               className={cn(
-                "size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
+                "size-3 shrink-0 text-sidebar-muted-foreground transition-transform motion-reduce:transition-none",
                 !open && "-rotate-90",
               )}
             />
@@ -886,7 +931,7 @@ function ProviderGroup({
         weekly={weekly}
         note={average}
       />
-      {open ? (
+      <QuickPanel open={open}>
         <ul id={listId} aria-label={name} className="flex flex-col @max-[14.5rem]:ps-1">
           {profiles.map((profile, index) => (
             <li key={profile.account.key} className="list-none">
@@ -900,7 +945,7 @@ function ProviderGroup({
             </li>
           ))}
         </ul>
-      ) : null}
+      </QuickPanel>
     </li>
   );
 }
@@ -922,11 +967,12 @@ function CollapsedLimits({ providers }: { readonly providers: readonly ProviderL
     return lowProfiles > 0 ? `${amount}, ${gt`${{ count: lowProfiles }} low`}` : amount;
   });
   return (
-    <span className="flex shrink-0 items-center gap-1.5">
+    <span className="flex shrink-0 items-center gap-1.5 transition-opacity duration-110 ease-out starting:opacity-0 motion-reduce:transition-none">
       <span className="sr-only">{summary.join("; ")}</span>
       {providers.slice(0, wide).map((provider, index) => (
         <LimitRing
-          key={provider.driver}
+          // Another account's reading is not a change in usage either.
+          key={`${provider.driver}:${provider.profiles.length === 1 ? provider.profiles[0]!.account.key : ""}`}
           provider={provider}
           showAlert
           className={index >= narrow ? "@max-[14.5rem]:hidden" : undefined}
@@ -994,7 +1040,7 @@ export function SidebarLimitsView({
           </CollapsibleSectionHeader>
         }
       />
-      {expanded ? (
+      <QuickPanel open={expanded}>
         <div id={listId} className="max-h-[40vh] overflow-y-auto">
           <div
             aria-hidden
@@ -1017,7 +1063,7 @@ export function SidebarLimitsView({
             ))}
           </ul>
         </div>
-      ) : null}
+      </QuickPanel>
     </section>
   );
 }

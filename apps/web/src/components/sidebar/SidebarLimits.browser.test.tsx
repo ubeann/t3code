@@ -10,11 +10,13 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
+import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { SidebarProvider } from "../ui/sidebar";
@@ -100,12 +102,20 @@ const cardText = () =>
     .replaceAll(/\s+/g, " ")
     .trim();
 
+const motions = (element: Element | null | undefined) =>
+  (element?.getAnimations() ?? []).map((animation) => [
+    (animation as CSSTransition).transitionProperty,
+    animation.effect!.getTiming().duration,
+  ]);
+const panel = () => document.querySelector("[data-slot=collapsible-panel]");
+
 function view({
   expanded = true,
   open = [] as readonly string[],
   list = providers,
   onOpen = vi.fn(),
-  onToggleProvider = vi.fn(),
+  onToggle = () => {},
+  onToggleProvider = (_driver: string) => {},
   width = 256,
 }) {
   return (
@@ -122,7 +132,7 @@ function view({
         now={now}
         expanded={expanded}
         openProviders={open}
-        onToggle={() => {}}
+        onToggle={onToggle}
         onToggleProvider={onToggleProvider}
         onOpen={onOpen}
       />
@@ -505,6 +515,11 @@ it("scrolls a card that is taller than the window", async () => {
   await screen.rerender(
     <SharedTooltipProvider>{view({ list: [...other, ...list] })}</SharedTooltipProvider>,
   );
+  // Hovering here scrolls to the row first, which would move a list that is still opening.
+  const height = (element?: Element | null) => element?.getBoundingClientRect().height;
+  await expect
+    .poll(() => height(panel()) === height(panel()?.firstElementChild?.firstElementChild))
+    .toBe(true);
   for (const provider of [/^Claude/, /^Codex/]) {
     await userEvent.hover(screen.getByRole("button", { name: provider }));
     const shown = () => document.querySelector<HTMLElement>("[data-limits-card]");
@@ -612,6 +627,162 @@ it("drops a removed hub account whose key another provider shares", async () => 
   await screen.rerender(show([muse!, codex!]));
   await expect.poll(cardText).toMatch(/70%.*10%/);
   expect(rows()).toHaveLength(2);
+});
+
+function Stateful({ start = false }) {
+  const [expanded, setExpanded] = useState(start);
+  const [open, setOpen] = useState<readonly string[]>([]);
+  return view({
+    expanded,
+    open,
+    onToggle: () => setExpanded(!expanded),
+    onToggleProvider: () => setOpen(open.length > 0 ? [] : ["claudeAgent"]),
+  });
+}
+
+it("slides the list and a provider open and shut, and turns round when clicked half way", async () => {
+  await using screen = await render(<Stateful />);
+  const header = screen.getByRole("button", { name: /Limits/ });
+  const codex = screen.getByRole("button", { name: /^Codex/ });
+  const claude = screen.getByRole("button", { name: /^Claude/ });
+  const height = () => screen.getByTestId("limits").element().getBoundingClientRect().height;
+  const closed = height();
+
+  (header.element() as HTMLElement).click();
+  await expect.poll(() => motions(panel())).toEqual([["grid-template-rows", 160]]);
+  await expect.element(codex).toBeInTheDocument();
+  await expect.poll(() => motions(panel())).toEqual([]);
+  const opened = height();
+  expect(opened).toBeGreaterThan(closed + 100);
+
+  await userEvent.click(claude);
+  await expect.element(screen.getByRole("button", { name: /^Work/ })).toBeVisible();
+  await expect.poll(height).toBeGreaterThan(opened + 60);
+  await userEvent.click(claude);
+  await expect.poll(height).toBe(opened);
+  await expect.element(screen.getByRole("button", { name: /^Work/ })).not.toBeInTheDocument();
+
+  const list = panel()!;
+  (header.element() as HTMLElement).click();
+  await expect.poll(() => motions(list)).toEqual([["grid-template-rows", 110]]);
+  for (const animation of list.getAnimations()) animation.pause();
+  (header.element() as HTMLElement).click();
+  await expect.poll(height).toBe(opened);
+  // The same list came back, rather than a new one starting over.
+  expect(panel()).toBe(list);
+
+  await userEvent.click(header);
+  await expect.element(codex).not.toBeInTheDocument();
+  await expect.poll(height).toBe(closed);
+});
+
+it("moves only the figures and rings that changed, and none when the list opens", async () => {
+  const codex = (session: number) =>
+    profile("codex", "Studio", "ChatGPT Business Subscription", [
+      limit("primary", "session", "Session", session, 3.2),
+      limit("secondary", "weekly", "Weekly", 4, 94),
+    ]);
+  await using screen = await render(view({ list: [codex(6)] }));
+  const row = screen.getByRole("button", { name: /^Codex/ });
+  const figure = (text: string) =>
+    [...row.element().querySelectorAll("span")].find((span) => span.textContent === text);
+  const arc = () => row.element().querySelectorAll("circle")[1];
+  expect(motions(figure("94%"))).toEqual([]);
+  expect(motions(arc())).toEqual([]);
+  await screen.rerender(view({ list: [codex(40)] }));
+  expect(motions(figure("60%"))).toEqual([
+    ["opacity", 150],
+    ["translate", 150],
+  ]);
+  expect(motions(arc())).toEqual([["stroke-dasharray", 300]]);
+  expect(motions(figure("96%"))).toEqual([]);
+});
+
+it("makes room at once for a provider opened while the list is still opening", async () => {
+  await using screen = await render(<Stateful />);
+  (screen.getByRole("button", { name: /Limits/ }).element() as HTMLElement).click();
+  await expect.poll(() => motions(panel())).toHaveLength(1);
+  const [opening] = panel()!.getAnimations();
+  opening!.pause();
+  opening!.currentTime = 159;
+  const before = panel()!.getBoundingClientRect().height;
+  (screen.getByRole("button", { name: /^Claude/ }).element() as HTMLElement).click();
+  const nested = () => panel()!.querySelector("[data-slot=collapsible-panel]");
+  await expect.poll(() => motions(nested())).toHaveLength(1);
+  for (const animation of nested()!.getAnimations()) animation.finish();
+  await expect.poll(() => nested()!.getBoundingClientRect().height).toBeGreaterThan(60);
+  expect(panel()!.getBoundingClientRect().height).toBeGreaterThan(before + 60);
+});
+
+it("keeps Tab out of a list that is closing", async () => {
+  await using screen = await render(<Stateful start />);
+  const header = screen.getByRole("button", { name: /Limits/ });
+  await userEvent.click(header);
+  await expect.poll(() => motions(panel())).toHaveLength(1);
+  const list = panel()!;
+  for (const animation of list.getAnimations()) animation.pause();
+  await userEvent.keyboard("{Tab}");
+  expect(list.isConnected).toBe(true);
+  expect(list.contains(document.activeElement)).toBe(false);
+});
+
+it("glides a ring to and from empty, and holds still when only the wording or account changes", async () => {
+  const settings = getClientSettings();
+  using stack = new DisposableStack();
+  stack.defer(() => __setClientSettingsForTests(settings));
+  __setClientSettingsForTests({ ...settings, usageLimitsShowUsed: false });
+  const codex = (name: string, session: number) =>
+    view({
+      list: [
+        profile("codex", name, "Plus", [limit("primary", "session", "Session", session, 3.2)]),
+      ],
+    });
+  await using screen = await render(codex("Studio", 85));
+  const row = () => screen.getByRole("button", { name: /^Codex/ }).element();
+  const moving = () =>
+    [...row().querySelectorAll("circle, span")].flatMap((element) =>
+      motions(element).map(([property]) => property),
+    );
+  const settle = () => {
+    for (const animation of document.getAnimations()) animation.finish();
+  };
+  await screen.rerender(codex("Studio", 100));
+  expect(moving()).toEqual(expect.arrayContaining(["stroke-dasharray", "opacity", "translate"]));
+  settle();
+  expect(getComputedStyle(row().querySelectorAll("circle")[1]!).opacity).toBe("0");
+  await screen.rerender(codex("Studio", 85));
+  expect(moving()).toContain("stroke-dasharray");
+  settle();
+
+  __setClientSettingsForTests({ ...settings, usageLimitsShowUsed: true });
+  await screen.rerender(codex("Studio", 85));
+  await expect.poll(() => row().textContent).toContain("85%");
+  expect(moving()).toEqual([]);
+  await screen.rerender(codex("Other", 20));
+  await expect.poll(() => row().textContent).toContain("20%");
+  expect(moving()).toEqual([]);
+});
+
+it("switches at once with reduced motion", async () => {
+  await using stack = new AsyncDisposableStack();
+  const reduce = (value: string) =>
+    cdp().send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value }],
+    });
+  await reduce("reduce");
+  stack.defer(() => reduce("").then(() => {}));
+  await using screen = await render(<Stateful />);
+  const header = screen.getByRole("button", { name: /Limits/ });
+  const started: string[] = [];
+  const note = (event: TransitionEvent) => started.push(event.propertyName);
+  document.addEventListener("transitionrun", note);
+  stack.defer(() => document.removeEventListener("transitionrun", note));
+  await userEvent.click(header);
+  await userEvent.click(screen.getByRole("button", { name: /^Claude/ }));
+  await expect.element(screen.getByRole("button", { name: /^Work/ })).toBeVisible();
+  await userEvent.click(header);
+  await expect.poll(panel).toBeNull();
+  expect(started).toEqual([]);
 });
 
 it("counts a spent week as no session, and a passed reset as full", async () => {

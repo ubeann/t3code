@@ -19,19 +19,38 @@ function CollapsibleTrigger({ className, ...props }: CollapsiblePrimitive.Trigge
 function CollapsiblePanel({
   className,
   animate = true,
+  speed = "default",
+  children,
   ...props
-}: CollapsiblePrimitive.Panel.Props & { animate?: boolean }) {
+}: CollapsiblePrimitive.Panel.Props & {
+  animate?: boolean;
+  /**
+   * `quick` is for panels people open many times a day. It leaves faster than it arrives, and
+   * follows content that grows while it moves, such as a quick panel inside it.
+   */
+  speed?: "default" | "quick";
+}) {
   return (
     <CollapsiblePrimitive.Panel
       className={cn(
-        "overflow-hidden",
+        speed === "default" && "overflow-hidden",
         animate &&
+          speed === "default" &&
           "h-(--collapsible-panel-height) transition-[height] duration-200 motion-reduce:transition-none data-ending-style:h-0 data-starting-style:h-0 data-open:data-ending-style:[height:var(--collapsible-panel-height)]",
+        animate &&
+          speed === "quick" &&
+          "grid grid-rows-[1fr] transition-[grid-template-rows] duration-160 ease-drawer motion-reduce:transition-none data-ending-style:grid-rows-[0fr] data-ending-style:duration-110 data-starting-style:grid-rows-[0fr] data-open:data-ending-style:grid-rows-[1fr]",
         className,
       )}
       data-slot="collapsible-panel"
       {...props}
-    />
+    >
+      {speed === "quick" ? (
+        <div className="min-h-0 min-w-0 overflow-clip">{children}</div>
+      ) : (
+        children
+      )}
+    </CollapsiblePrimitive.Panel>
   );
 }
 
