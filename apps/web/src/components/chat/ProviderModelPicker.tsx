@@ -7,7 +7,9 @@ import { T, useGT, plural, part } from "gt-react";
 import {
   createContext,
   memo,
+  type ReactElement,
   type ReactNode,
+  type RefObject,
   useContext,
   useEffect,
   useEffectEvent,
@@ -19,7 +21,11 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
-import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
+import {
+  ModelPickerContent,
+  type ModelPickerContentProps,
+  resolveModelPickerSelectedModel,
+} from "./ModelPickerContent";
 import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -137,6 +143,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
    */
   effortColumn?: ReactNode;
   footer?: ReactNode;
+  /** Draws the whole popup instead of the list, its column and the footer. It stays open likewise. */
+  renderContent?: (
+    content: ModelPickerContentProps,
+    /** Set by the content to bring the chosen model's settings on screen before they take focus. */
+    showSettings: RefObject<(() => void) | null>,
+  ) => ReactNode;
 }) {
   const composerFloatingLayerProps = useComposerMenuProps();
   const [uncontrolledIsMenuOpen, setUncontrolledIsMenuOpen] = useState(false);
@@ -164,7 +176,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   // Touch opens on the popup itself so the on-screen keyboard stays down until the search is tapped.
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const size = props.size ?? "sm";
-  const docked = props.effortColumn !== undefined;
+  const docked = props.effortColumn !== undefined || props.renderContent !== undefined;
 
   const activeEntry =
     props.instanceEntries.find((entry) => entry.instanceId === props.activeInstanceId) ?? null;
@@ -225,8 +237,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     row?.scrollIntoView({ block: "nearest" });
     return row != null;
   };
+  const showSettings = useRef<(() => void) | null>(null);
   const openTarget = (target: "effort" | "permissions") => {
     if (target === "effort") {
+      showSettings.current?.();
       focusEffort("any");
       return;
     }
@@ -242,6 +256,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       setIsMenuOpen(false);
       return;
     }
+    if (props.renderContent) return;
     // The column renders the new model's levels on commit.
     window.requestAnimationFrame(() => focusEffort("levels"));
   };
@@ -313,7 +328,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     "data-chat-provider-model-picker-label": "true",
   } as const;
 
-  const picker = (
+  const picker: ReactElement<ModelPickerContentProps> = (
     <ModelPickerContent
       searchInputRef={searchInputRef}
       environmentId={props.environmentId}
@@ -353,7 +368,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       {...(docked
         ? {
             docked,
-            onFocusEffort: () => void focusEffort("any"),
+            onFocusEffort: () => openTarget("effort"),
             // Inside the fixed height, so switching to or from a ChatGPT plan never resizes it.
             ...(props.selectedModels === undefined
               ? { listFooter: <ChatGptSharingControl provider={activeEntry?.snapshot ?? null} /> }
@@ -502,7 +517,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         padding="none"
         touchBackdrop
       >
-        {props.effortColumn ? (
+        {props.renderContent ? (
+          props.renderContent(picker.props, showSettings)
+        ) : props.effortColumn ? (
           <DockedPickerContext value={{ modelLabel: triggerTitle }}>
             <div className="flex max-h-(--available-height) max-w-(--available-width) flex-col">
               {/* One fixed height, so a model with more options never resizes the popup. Short

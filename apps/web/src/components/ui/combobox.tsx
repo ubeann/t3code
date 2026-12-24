@@ -112,11 +112,27 @@ function ComboboxInput({
 
 function ComboboxSearchInput({
   pending = false,
+  rule = "inset",
   ...props
-}: React.ComponentProps<typeof ComboboxInput> & { pending?: boolean }) {
+}: React.ComponentProps<typeof ComboboxInput> & {
+  pending?: boolean;
+  /** `full` runs the line under the field from edge to edge, level with a header beside it. */
+  rule?: "inset" | "full";
+}) {
   return (
-    <label className="block min-w-0 shrink-0 cursor-text px-3 pt-2.5">
-      <div className="relative -translate-y-px border-b border-border/70 pb-1.5 transition-colors focus-within:border-ring">
+    <label
+      className={cn(
+        "block min-w-0 shrink-0 cursor-text pt-2.5",
+        rule === "full" ? "border-b border-border/70 px-4 pb-0.5" : "px-3",
+      )}
+    >
+      <div
+        className={cn(
+          "relative -translate-y-px pb-1.5",
+          rule === "inset" &&
+            "border-b border-border/70 transition-colors focus-within:border-ring",
+        )}
+      >
         <SearchIcon
           aria-hidden="true"
           className="pointer-events-none absolute top-1.5 left-0 size-4 shrink-0 text-muted-foreground/55"

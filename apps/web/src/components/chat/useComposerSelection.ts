@@ -33,6 +33,12 @@ import {
   deriveLockedProvider,
   makeModelDisabledReason,
 } from "../ChatView.logic";
+import { pickerGroupKey } from "./ModelFirstPicker.logic";
+
+/** Two custom agents or endpoints share a driver, and may both offer an "auto", but not settings. */
+const providerKey = ({ driver, instanceId }: ServerProvider) =>
+  pickerGroupKey({ driverKind: driver, instanceId });
+
 interface ComposerSelectionInput {
   readonly environmentId: EnvironmentId;
   readonly composerDraftTarget: ComposerThreadTarget;
@@ -199,12 +205,23 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       if (options?.focusComposer !== false) scheduleComposerFocus();
       return;
     }
-    const rememberedOptions =
-      useComposerDraftStore.getState().stickyOptionsByModelByProvider[instanceId]?.[resolvedModel];
+    const { stickyOptionsByModelByProvider } = useComposerDraftStore.getState();
+    const shownEntry = providerStatuses.find((snapshot) => snapshot.instanceId === shownInstanceId);
+    // Another account for the same model keeps the settings on screen, defaults included.
+    const switchesAccount =
+      instanceId !== shownInstanceId &&
+      entry !== undefined &&
+      shownEntry !== undefined &&
+      providerKey(shownEntry) === providerKey(entry) &&
+      shownSelection.model === resolvedModel;
+    const rememberedOptions = switchesAccount
+      ? undefined
+      : stickyOptionsByModelByProvider[instanceId]?.[resolvedModel];
     const threadSelection = activeThread.modelSelection;
     // This pick replaces the stored options, so the thread's own model carries them over.
-    const pickOptions =
-      rememberedOptions !== undefined && rememberedOptions.length > 0
+    const pickOptions = switchesAccount
+      ? shownSelection.options
+      : rememberedOptions !== undefined && rememberedOptions.length > 0
         ? rememberedOptions
         : threadSelection.instanceId === instanceId &&
             entry !== undefined &&

@@ -493,6 +493,19 @@ export function shouldShowThreadJumpHintsForModifiers(
   return false;
 }
 
+/** Whether the keys held now are the ones a model number is pressed with. */
+export function modelPickerJumpModifiersHeld(
+  modifiers: ShortcutModifierStateLike,
+  keybindings: ResolvedKeybindingsConfig,
+  options?: ShortcutMatchOptions,
+): boolean {
+  const platform = resolvePlatform(options);
+  return MODEL_PICKER_JUMP_KEYBINDING_COMMANDS.some((command) => {
+    const shortcut = findEffectiveShortcutForCommand(keybindings, command, options);
+    return shortcut !== null && matchesKeybindingShortcutModifiers(modifiers, shortcut, platform);
+  });
+}
+
 export function modelPickerJumpCommandForIndex(
   index: number,
 ): ModelPickerJumpKeybindingCommand | null {

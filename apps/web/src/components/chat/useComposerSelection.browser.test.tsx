@@ -5,7 +5,7 @@ import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
-import { createModelSelection } from "@t3tools/shared/model";
+import { createModelCapabilities, createModelSelection } from "@t3tools/shared/model";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -75,6 +75,7 @@ function Picker(props: {
   thread: EnvironmentThreadShell;
   runtime: Parameters<typeof useComposerSelection>[0]["activeRuntime"];
   model?: string;
+  instanceId?: ProviderInstanceId;
   settings?: UnifiedSettings;
   providers?: ReadonlyArray<ServerProvider>;
   draftTarget?: Parameters<typeof useComposerSelection>[0]["composerDraftTarget"];
@@ -103,7 +104,7 @@ function Picker(props: {
       type="button"
       onClick={() =>
         onProviderModelSelectStable(
-          props.thread.modelSelection.instanceId,
+          props.instanceId ?? props.thread.modelSelection.instanceId,
           props.model ?? stored.model,
         )
       }
@@ -202,4 +203,84 @@ it("keeps a started thread's hidden model when its checked row is picked again",
   for (const [call] of setModelSelection.mock.calls) {
     expect(call).not.toMatchObject({ input: { modelSelection: { model: "gpt-6-astra" } } });
   }
+});
+
+it("keeps the settings on screen when only the account changes", async () => {
+  setup();
+  const work = ProviderInstanceId.make("claude_work");
+  const personal = ProviderInstanceId.make("claude_personal");
+  const account = (instanceId: ProviderInstanceId, driver: string): ServerProvider => ({
+    ...providers[0]!,
+    instanceId,
+    driver: ProviderDriverKind.make(driver),
+    models: ["claude-opus-5-6", "claude-sonnet-5-6"].map((slug) => ({
+      slug,
+      name: slug,
+      isCustom: false,
+      capabilities: createModelCapabilities({
+        optionDescriptors: [
+          {
+            id: "effort",
+            label: "Reasoning",
+            type: "select",
+            options: ["low", "high", "max"].map((id) => ({ id, label: id })),
+          },
+          { id: "ultracode", label: "Ultracode", type: "boolean" },
+        ],
+      }),
+    })),
+  });
+  const shown = [
+    { id: "effort", value: "max" },
+    { id: "ultracode", value: true },
+  ];
+  // Last used on the other account, some other day.
+  const remembered = [{ id: "effort", value: "low" }];
+  useComposerDraftStore.setState({
+    stickyOptionsByModelByProvider: {
+      [personal]: { "claude-opus-5-6": remembered, "claude-sonnet-5-6": remembered },
+    },
+  });
+  const pickOnPersonal = async (id: string, model: string, driver = "claudeAgent") => {
+    const thread = {
+      environmentId,
+      id: ThreadId.make(id),
+      modelSelection: createModelSelection(work, "claude-opus-5-6", shown),
+    } as EnvironmentThreadShell;
+    appAtomRegistry.set(shellAtom(thread.id), thread);
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        <Picker
+          thread={thread}
+          runtime={null}
+          model={model}
+          instanceId={personal}
+          providers={[account(work, driver), account(personal, driver)]}
+        />
+      </AppAtomRegistryProvider>,
+    );
+    await page.getByRole("button", { name: "Pick the model" }).click();
+    // A pick on another account waits in the draft for the next message.
+    return useComposerDraftStore
+      .getState()
+      .getComposerDraft(scopeThreadRef(environmentId, thread.id))?.modelSelectionByProvider[
+      personal
+    ];
+  };
+
+  expect(await pickOnPersonal("thread-other-account", "claude-opus-5-6")).toEqual({
+    instanceId: personal,
+    model: "claude-opus-5-6",
+    options: shown,
+  });
+  // Another model still opens with what was last used for it.
+  expect(await pickOnPersonal("thread-other-model", "claude-sonnet-5-6")).toMatchObject({
+    options: remembered,
+  });
+  // Two agents of the registry share a driver, but are no accounts of one provider.
+  expect(
+    await pickOnPersonal("thread-other-agent", "claude-opus-5-6", "acpRegistry"),
+  ).toMatchObject({
+    options: remembered,
+  });
 });

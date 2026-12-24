@@ -42,7 +42,7 @@ type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
 type BooleanDescriptor = Extract<ProviderOptionDescriptor, { type: "boolean" }>;
 
 /** Service tiers, Claude's Fast mode, and Ultracode sit in the footer, not the column. */
-function splitSpeed(
+export function splitSpeed(
   selects: ReadonlyArray<SelectDescriptor>,
   toggles: ReadonlyArray<BooleanDescriptor>,
 ) {
@@ -68,7 +68,7 @@ type ColumnControl =
  * The column lists the model's reasoning levels under the header that names it. Other options,
  * such as an agent's session mode, sit below as one row each.
  */
-function columnControls(
+export function columnControls(
   selects: ReadonlyArray<SelectDescriptor>,
   toggles: ReadonlyArray<BooleanDescriptor>,
 ) {
@@ -398,11 +398,13 @@ function OptionRowText(props: { label: string; value: string }) {
  * One select besides reasoning, such as an agent's session mode. It names the current choice and
  * opens the rest beside the column, so any number of options leaves the levels in place.
  */
-function OptionMenuRow(props: {
+export function OptionMenuRow(props: {
   descriptor: SelectDescriptor;
   traits: TraitsSelection;
   /** Holds the column's tab stop when the model has no levels. */
   tabStop: boolean;
+  /** Leads the row, and puts the value beside the name instead of under it. */
+  icon?: ReactNode;
 }) {
   const gt = useGT();
   const { descriptor, traits } = props;
@@ -436,7 +438,11 @@ function OptionMenuRow(props: {
             data-effort-row
             tabIndex={props.tabStop ? 0 : -1}
             aria-label={`${descriptor.label}: ${current}`}
-            className={cn(OPTION_ROW, "data-popup-open:bg-foreground/[0.09]")}
+            className={cn(
+              OPTION_ROW,
+              "data-popup-open:bg-foreground/[0.09]",
+              props.icon && "h-8 rounded-md py-0",
+            )}
             onKeyDown={(event) => {
               if (event.key !== "ArrowRight") return;
               event.preventDefault();
@@ -446,7 +452,18 @@ function OptionMenuRow(props: {
           />
         }
       >
-        <OptionRowText label={descriptor.label} value={current} />
+        {props.icon ? (
+          <>
+            {props.icon}
+            <span className="min-w-0 truncate">{descriptor.label}</span>
+            {/* Gives way before the name does: the menu repeats it. */}
+            <span className="min-w-0 shrink-9 grow truncate text-end text-muted-foreground text-xs">
+              {current}
+            </span>
+          </>
+        ) : (
+          <OptionRowText label={descriptor.label} value={current} />
+        )}
         <ChevronRightIcon
           aria-hidden="true"
           className="-me-1 size-3.5 shrink-0 text-muted-foreground"
@@ -692,12 +709,15 @@ function UltracodeControl(props: { traits: TraitsSelectionInput }) {
 }
 
 /** Permissions change rarely, so the footer names the mode and nests the choice in a menu. */
-function PermissionsMenu(props: {
+export function PermissionsMenu(props: {
+  /** The footer edge it sits on. */
+  align?: "start" | "end";
   runtimeMode: RuntimeMode;
   options: ReadonlyArray<RuntimeModeOption>;
   onChange: (mode: RuntimeMode) => void;
 }) {
   const gt = useGT();
+  const align = props.align ?? "end";
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const current = props.options.find((option) => option.mode === props.runtimeMode);
@@ -718,7 +738,10 @@ function PermissionsMenu(props: {
             type="button"
             data-composer-permissions-trigger
             aria-label={gt`Permissions: ${{ mode: current.label }}`}
-            className="ms-auto flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground text-xs outline-none hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-popup-open:bg-foreground/[0.09] data-popup-open:text-foreground"
+            className={cn(
+              "flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground text-xs outline-none hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-popup-open:bg-foreground/[0.09] data-popup-open:text-foreground",
+              align === "end" ? "ms-auto" : "-ms-2",
+            )}
           />
         }
       >
@@ -728,7 +751,7 @@ function PermissionsMenu(props: {
       </MenuTrigger>
       <MenuPopup
         side="top"
-        align="end"
+        align={align}
         {...composerFloatingLayerProps}
         onBlur={(event) => {
           // Base UI skips focus-out dismissal when focus returns to the pre-open trigger.
