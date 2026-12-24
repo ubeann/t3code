@@ -104,10 +104,9 @@ it.each([390, 1280])("takes no more room than it shows in a window %i wide", asy
   };
   await using _picker = await openPicker({ popupAlign: "end" });
   const box = (slot: string) =>
-    document.querySelector(`[data-slot=${slot}]`)!.getBoundingClientRect();
-  await vi.waitFor(() =>
-    expect(box("popover-positioner").width).toBeCloseTo(box("popover-popup").width, 0),
-  );
+    document.querySelector<HTMLElement>(`[data-slot=${slot}]`)!.offsetWidth;
+  // Unlike the drawn width, this one leaves out the scale it opens with.
+  expect(box("popover-positioner")).toBe(box("popover-popup"));
 });
 
 it("opens on the chosen model, so Enter changes nothing", async () => {
@@ -624,21 +623,94 @@ it("the panel and Enter stay on the highlighted row, however it came about", asy
   expect(highlighted()).toContain("Opus 4.6");
 });
 
+const withoutTerra = accounts.map((provider) =>
+  provider === studio ? { ...studio, models: studio.models.slice(0, 1) } : provider,
+);
+
 it("previews the row Enter would pick once the chosen model is gone", async () => {
   const initial = { instanceId: STUDIO, model: "gpt-6.1-terra" };
   await using picker = await openPicker({ initial });
-  picker.update({
-    providers: accounts.map((provider) =>
-      provider === studio ? { ...studio, models: studio.models.slice(0, 1) } : provider,
-    ),
-  });
-  await expect.element(option(/Terra/)).not.toBeInTheDocument();
-  await vi.waitFor(() =>
-    expect(highlighted()).toContain(page.getByRole("heading", { level: 2 }).element().textContent),
-  );
-  const row = highlighted();
+  await picker.update({ providers: withoutTerra });
+  await vi.waitFor(() => expect(highlighted()).toContain("Gemini Carbon"));
+  await expect.element(page.getByRole("heading", { level: 2 })).toHaveTextContent("Gemini Carbon");
   await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(highlighted()).toBe(row));
+  await expect.element(selection).toHaveTextContent(`${LAB} gemini-4-carbon`);
+});
+
+it("takes no other row on the way back once the chosen model is gone", async () => {
+  const initial = { instanceId: STUDIO, model: "gpt-6.1-terra" };
+  const onPick = vi.fn();
+  await using picker = await openPicker({ initial, onPick });
+  await userEvent.keyboard("{Tab}");
+  await expect.element(search).not.toHaveFocus();
+  await picker.update({ providers: withoutTerra });
+  // Leaving and coming back once more makes no difference.
+  for (const leave of ["{Tab}", ""]) {
+    await search.click();
+    await userEvent.keyboard("{Enter}");
+    expect(onPick).not.toHaveBeenCalled();
+    expect(highlighted()).toBeUndefined();
+    if (leave) await userEvent.keyboard(leave);
+  }
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(page.getByRole("heading", { level: 2 })).toHaveTextContent("Gemini Helium");
+  expect(highlighted()).toContain("Gemini Helium");
+});
+
+describe.each([
+  ["is not listed", { instanceId: STUDIO, model: "gpt-6.1-terra" }],
+  ["is a default that stands for none", { instanceId: LAB, model: "antigravity-default" }],
+])("when the chosen model %s", (_, initial) => {
+  it.each([
+    ["a provider's icon", () => page.getByRole("button", { name: "Codex", exact: true }).click()],
+    ["an empty field", () => userEvent.clear(search)],
+  ])("takes no row after a search that ends with %s", async (_, end) => {
+    const onPick = vi.fn();
+    await using _picker = await openPicker({ initial, onPick, providers: withoutTerra });
+    await userEvent.type(search, "haiku");
+    await expect.element(option(/Haiku/)).toBeInTheDocument();
+    await end();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(option(/Astra/)).toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    expect(onPick).not.toHaveBeenCalled();
+    expect(highlighted()).toBeUndefined();
+    await option(/Astra/).click();
+    await expect.element(selection).toHaveTextContent(`${STUDIO} gpt-6.3-astra`);
+  });
+});
+
+it("takes no row after a search that left the same rows", async () => {
+  const initial = { instanceId: STUDIO, model: "gpt-6.1-terra" };
+  const onPick = vi.fn();
+  const providers = withoutTerra.filter(({ instanceId }) => instanceId === STUDIO);
+  await using _picker = await openPicker({ initial, onPick, providers });
+  await userEvent.type(search, "astra");
+  await page.getByRole("button", { name: "Codex", exact: true }).click();
+  await expect.element(search).toHaveValue("");
+  await userEvent.keyboard("{Enter}");
+  expect(onPick).not.toHaveBeenCalled();
+  expect(highlighted()).toBeUndefined();
+});
+
+it("previews a row that was added and taken out again", async () => {
+  await using _picker = await openPicker();
+  const title = page.getByRole("heading", { level: 2 });
+  await userEvent.type(search, "luna");
+  await userEvent.keyboard("{Shift>}{Enter}{Enter}{/Shift}");
+  await expect.element(title).toHaveTextContent("GPT-6 Luna");
+  expect(highlighted()).toContain("GPT-6 Luna");
+});
+
+it("shows the model that is left, and the row again on the way back to it", async () => {
+  await using _picker = await openPicker();
+  const title = page.getByRole("heading", { level: 2 });
+  await userEvent.keyboard("{ArrowDown}{Shift>}{Enter}{/Shift}");
+  await page.getByRole("button", { name: "Remove Claude Sonnet 5.6" }).click();
+  await expect.element(title).toHaveTextContent("Claude Opus 5.6");
+  await search.click();
+  await vi.waitFor(() => expect(highlighted()).toContain("Sonnet 5.6"));
+  await expect.element(title).toHaveTextContent("Claude Sonnet 5.6");
 });
 
 it("previews a search's result again on the way back to it", async () => {

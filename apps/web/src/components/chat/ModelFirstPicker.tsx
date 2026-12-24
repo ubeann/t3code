@@ -121,6 +121,8 @@ import { useProviderWorkspaceSnapshotsScanning } from "./useProviderWorkspaceSna
 
 const JUMP_COUNT = 9;
 const MORE_KEY_PREFIX = "more\n";
+/** The list's value while no model is chosen. No row has it. */
+const NO_MODEL = "none\n";
 const LOCAL_ENVIRONMENT = EnvironmentId.make("local");
 /** Search results mix providers, so no rail icon is the current one. */
 const NO_PROVIDER = ProviderInstanceId.make("none");
@@ -349,6 +351,8 @@ export function ModelFirstPicker(
     highlighted.current = key;
     // It numbers new rows in a commit of its own, right after this one.
     queueMicrotask(() => {
+      // Drawn anew since, as when a search cleared. The effect below sees to that.
+      if (drawn.current?.rows !== rowList || drawn.current.query !== query) return;
       const row =
         listRef.current?.querySelectorAll<HTMLElement>("[role=option]")[rowKeys.indexOf(key)];
       // Safari's engine reports a pointer that did not move as such, and Base UI skips it.
@@ -359,7 +363,14 @@ export function ModelFirstPicker(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows rows that a provider's refresh moved in the DOM, before the next key can act on the row that took their place
   useLayoutEffect(() => {
     const moved = rowsMoved();
+    const searchEnded = !isSearching && (drawn.current?.query.trim() ?? "") !== "";
     drawn.current = { rows: rowList, query, openMore };
+    if (searchEnded && highlighted.current !== null) {
+      // Back to the chosen model, or to no row when it is not listed.
+      if (activeKey !== null && rowKeys.includes(activeKey)) highlightRow(activeKey, false);
+      else highlighted.current = null;
+      return;
+    }
     if (!moved) return;
     const key = highlighted.current === null ? null : rowFor(highlighted.current);
     if (key !== null) highlightRow(key, key === previewKey);
@@ -468,7 +479,9 @@ export function ModelFirstPicker(
     clearQuery();
   };
   const toggleOn = ({ entry, option }: PickerAccount) => {
-    setPreviewKey(null);
+    // The panel lists several models at once, and is back on this row when one is left. From the
+    // panel itself there is no row, and it shows the model that is left.
+    setPreviewKey(highlighted.current);
     onToggleModel?.(entry.instanceId, option.slug);
   };
   /** False when the model cannot run on any account now. */
@@ -664,7 +677,14 @@ export function ModelFirstPicker(
               autoHighlight
               open
               multiple={onToggleModel !== undefined}
-              value={onToggleModel ? [...selectedKeys] : activeKey}
+              // Never empty: Base UI drops the highlight after a search only if a value has no row.
+              value={
+                onToggleModel
+                  ? selectedKeys.size > 0
+                    ? [...selectedKeys]
+                    : [NO_MODEL]
+                  : (activeKey ?? NO_MODEL)
+              }
               onItemHighlighted={(value, details) => {
                 const key = typeof value === "string" ? value : null;
                 const before = highlighted.current;
@@ -700,8 +720,9 @@ export function ModelFirstPicker(
               }}
               onValueChange={(value, details) => {
                 const key = Array.isArray(value)
-                  ? (value.find((candidate) => !selectedKeys.has(candidate)) ??
-                    [...selectedKeys].find((candidate) => !value.includes(candidate)))
+                  ? (value.find(
+                      (candidate) => candidate !== NO_MODEL && !selectedKeys.has(candidate),
+                    ) ?? [...selectedKeys].find((candidate) => !value.includes(candidate)))
                   : value;
                 if (typeof key !== "string") return;
                 activateRow(key, "shiftKey" in details.event && details.event.shiftKey === true);
@@ -725,12 +746,14 @@ export function ModelFirstPicker(
                   }}
                   onFocus={(event) => {
                     // Base UI would restore a place in the list, where another row may be by now.
-                    const key = highlighted.current ?? leftAt.current;
-                    const row = key === null ? null : rowFor(key);
-                    if (row === null) return;
                     skipBaseUi(event);
+                    const key = highlighted.current ?? leftAt.current ?? activeKey;
+                    // A search starts at its first row. Otherwise Enter waits for a row to be chosen.
+                    const row =
+                      (key === null ? null : rowFor(key)) ?? (isSearching ? rowKeys[0] : undefined);
+                    if (row === undefined) return;
                     highlightRow(row, false);
-                    if (isSearching) setPreviewKey(row);
+                    setPreviewKey(row);
                   }}
                   onKeyDown={(event) => {
                     if (event.nativeEvent.isComposing || event.keyCode === 229) {
@@ -904,7 +927,10 @@ export function ModelFirstPicker(
                   option: resolveOption(selection.instanceId, selection.model),
                 }))}
                 instanceEntries={instanceEntries}
-                onRemove={({ instanceId, model }) => onToggleModel?.(instanceId, model)}
+                onRemove={({ instanceId, model }) => {
+                  setPreviewKey(null);
+                  onToggleModel?.(instanceId, model);
+                }}
               />
             ) : (
               <>
@@ -1056,10 +1082,10 @@ function ModelSection(props: {
         className={cn(
           results
             ? "sr-only"
-            : "sticky top-0 z-40 flex h-9 items-center gap-2 px-4 font-medium text-xs transition-[color] duration-150 ease-out motion-reduce:transition-none",
+            : "sticky top-0 z-40 flex h-9 items-center gap-2 bg-(--popover) px-4 font-medium text-xs transition-[color] duration-150 ease-out motion-reduce:transition-none",
           !results &&
             "after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-4 after:bg-linear-to-b after:from-popover after:to-transparent after:opacity-0",
-          props.stuck && "bg-(--popover) after:opacity-100",
+          props.stuck && "after:opacity-100",
           props.current ? "text-foreground/88" : "text-foreground/62",
         )}
       >

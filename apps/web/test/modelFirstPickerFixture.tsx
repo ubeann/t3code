@@ -9,6 +9,7 @@ import { LockIcon, LockOpenIcon } from "lucide-react";
 import { type ComponentProps, type ReactNode, useState } from "react";
 
 import { ModelFirstPicker } from "../src/components/chat/ModelFirstPicker";
+import { resolveModelPickerSelectedModel } from "../src/components/chat/ModelPickerContent";
 import { ProviderModelPicker } from "../src/components/chat/ProviderModelPicker";
 import { SharedTooltipProvider } from "../src/components/ui/shared-tooltip";
 import { deriveProviderInstanceEntries } from "../src/providerInstances";
@@ -225,12 +226,22 @@ export function PickerHarness({
         {...(selected ? { selectedModels: selected } : {})}
         onToggleModel={(instanceId, slug) => {
           const current = selected ?? [selection];
-          const isSame = (item: Selection) => item.instanceId === instanceId && item.model === slug;
-          setSelected(
-            current.some(isSame)
-              ? current.filter((item) => !isSame(item))
-              : [...current, { instanceId, model: slug }],
-          );
+          const isSame = (item: Selection) => {
+            if (item.instanceId !== instanceId) return false;
+            const owner = providers.find((candidate) => candidate.instanceId === instanceId);
+            const resolved = resolveModelPickerSelectedModel({
+              driverKind: owner?.driver,
+              model: item.model,
+              options: owner?.models ?? [],
+            });
+            return (resolved?.slug ?? item.model) === slug;
+          };
+          const next = current.some(isSame)
+            ? current.filter((item) => !isSame(item))
+            : [...current, { instanceId, model: slug }];
+          // As the message box does: the last one left is simply the chosen model.
+          setSelected(next.length > 1 ? next : undefined);
+          if (next.length <= 1) setSelection(next[0] ?? selection);
         }}
         onInstanceModelChange={(instanceId, slug) => {
           setSelected(undefined);
