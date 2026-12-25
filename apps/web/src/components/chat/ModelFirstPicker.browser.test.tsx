@@ -31,7 +31,7 @@ import { markOpenToEffort } from "./composerEventScope";
 
 type HarnessProps = Parameters<typeof PickerHarness>[0];
 
-const search = page.getByPlaceholder("Search every model");
+const search = page.getByPlaceholder("Search models...");
 const selection = page.getByRole("status", { name: "Selection" });
 const option = (name: string | RegExp) => page.getByRole("option", { name });
 const highlighted = () => document.querySelector("[role=option][data-highlighted]")?.textContent;

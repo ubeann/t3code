@@ -1414,7 +1414,8 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
   await expect.element(compactAndSend).toBeVisible();
 
   await page.getByRole("button", { name: "Claude Opus 4.6", exact: true }).click();
-  await userEvent.type(page.getByPlaceholder("Search every model"), "GPT-5.4");
+  // The picker lists only the active provider's models until you search.
+  await userEvent.type(page.getByPlaceholder("Search models..."), "GPT-5.4");
   await page.getByRole("option", { name: "GPT-5.4", exact: false }).click();
   await expect.element(page.getByRole("button", { name: "GPT-5.4", exact: true })).toBeVisible();
   await expect.element(compactAndSend).not.toBeInTheDocument();
@@ -1590,7 +1591,7 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
   const trigger = document.querySelector<HTMLElement>("[data-chat-provider-model-picker]");
   if (!trigger) throw new Error("composer model picker trigger missing");
   await userEvent.click(trigger);
-  const search = page.getByPlaceholder("Search every model");
+  const search = page.getByPlaceholder("Search models...");
   await expect.element(search).toBeVisible();
 
   await userEvent.keyboard("{ControlOrMeta>}b{/ControlOrMeta}");

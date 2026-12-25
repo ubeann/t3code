@@ -733,7 +733,7 @@ export function ModelFirstPicker(
                 <ComboboxSearchInput
                   ref={searchInputRef}
                   rule="full"
-                  placeholder={gt`Search every model`}
+                  placeholder={gt`Search models...`}
                   value={query}
                   onChange={(event) => {
                     releaseScrollTarget();
