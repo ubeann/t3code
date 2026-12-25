@@ -27,6 +27,7 @@ import {
   setLocalStorageItem,
   writeLocalStorageValue,
 } from "~/hooks/useLocalStorage";
+import { SidebarPeekEdge, useSidebarPeek, type SidebarPeek } from "./sidebarPeek";
 import { resolveSidebarState, type ResponsiveSidebarState } from "./sidebarState";
 import * as Schema from "effect/Schema";
 import { announceSidebarVisibility } from "~/lib/accessibilityAnnouncements";
@@ -306,6 +307,8 @@ function Sidebar({
   variant = "sidebar",
   collapsible = "offcanvas",
   resizable = false,
+  peek,
+  peekFromEdge = false,
   className,
   children,
   ...props
@@ -314,6 +317,10 @@ function Sidebar({
   variant?: "sidebar" | "floating" | "inset";
   collapsible?: "offcanvas" | "icon" | "none";
   resizable?: boolean | SidebarResizableOptions;
+  /** Shows the collapsed sidebar as a sheet over the page on hover. */
+  peek?: SidebarPeek;
+  /** Also open the sheet from the window's left edge. */
+  peekFromEdge?: boolean;
 }) {
   const { isMobile, state, openMobile, setOpenMobile, setMobileSheetMounted } = useSidebar();
   const gt = useGT();
@@ -324,6 +331,7 @@ function Sidebar({
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const panelAnimationsActive = panelAnimationDurationMs > 0 && !prefersReducedMotion;
   const offcanvasCollapsed = !isMobile && collapsible === "offcanvas" && state === "collapsed";
+  const peekSheet = useSidebarPeek(peek, offcanvasCollapsed, moveFocusOutOfCollapsingSidebar);
 
   const resolvedResizable = resolveSidebarResizable({ collapsible, isMobile, resizable });
   const instanceContextValue: SidebarInstanceContextProps = { side, resizable: resolvedResizable };
@@ -398,10 +406,13 @@ function Sidebar({
   return (
     <SidebarInstanceContext value={instanceContextValue}>
       <div
-        className="group peer hidden text-sidebar-foreground md:block"
+        className={cn(
+          "group peer hidden text-sidebar-foreground md:block",
+          peekSheet.rootClassName,
+        )}
         data-collapsible={state === "collapsed" ? collapsible : ""}
         data-collapsible-mode={collapsible}
-        inert={offcanvasCollapsed}
+        inert={offcanvasCollapsed && !peekSheet.shown}
         data-side={side}
         data-slot="sidebar"
         data-state={state}
@@ -430,8 +441,10 @@ function Sidebar({
               ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
               : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
             className,
+            peekSheet.containerClassName,
           )}
           data-slot="sidebar-container"
+          ref={peek?.sheetRef}
           {...props}
         >
           <div
@@ -446,6 +459,7 @@ function Sidebar({
       {offcanvasCollapsed && side === "left" && resolvedResizable?.collapseOnResize && (
         <SidebarRestoreHandle options={resolvedResizable} />
       )}
+      {offcanvasCollapsed && peek && peekFromEdge && <SidebarPeekEdge peek={peek} />}
     </SidebarInstanceContext>
   );
 }

@@ -12,6 +12,19 @@ import { dismissContextMenu, showContextMenuFallback } from "./contextMenuFallba
 import { readBrowserClientSettings, writeBrowserClientSettings } from "./clientPersistenceStorage";
 
 let cachedApi: LocalApi | undefined;
+let openContextMenuPosition: { readonly x: number; readonly y: number } | undefined;
+
+/** Where the open context menu was raised, native menus included. */
+export const readOpenContextMenuPosition = () => openContextMenuPosition;
+
+async function trackContextMenu<T>(position: typeof openContextMenuPosition, menu: Promise<T>) {
+  openContextMenuPosition = position;
+  try {
+    return await menu;
+  } finally {
+    if (openContextMenuPosition === position) openContextMenuPosition = undefined;
+  }
+}
 
 export function createLocalApi(): LocalApi {
   return {
@@ -67,9 +80,11 @@ export function createLocalApi(): LocalApi {
       ): Promise<T | null> => {
         const m = await getMessages();
         if (window.desktopBridge && window.desktopBridge.getClientPlatform() !== "darwin") {
-          return window.desktopBridge.showContextMenu(items, position, source) as Promise<T | null>;
+          const menu = window.desktopBridge.showContextMenu(items, position, source);
+          return trackContextMenu(position, menu as Promise<T | null>);
         }
-        return showContextMenuFallback(items, position, source, m, options?.minWidth);
+        const menu = showContextMenuFallback(items, position, source, m, options?.minWidth);
+        return trackContextMenu(position, menu);
       },
       close: async () => {
         dismissContextMenu();

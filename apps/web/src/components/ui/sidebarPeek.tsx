@@ -1,0 +1,205 @@
+import { MAX_PANEL_ANIMATION_DURATION_MS } from "@t3tools/contracts/settings";
+import { useEffect, useSyncExternalStore } from "react";
+
+import { closeOpenPopups } from "~/components/ui/open-popups";
+import { cn } from "~/lib/utils";
+import { readOpenContextMenuPosition } from "~/localApi";
+
+const OPEN_AFTER_MS = 100;
+const HIDE_AFTER_MS = 250;
+/** The 200 ms slide in `useSidebarPeek`, plus a few slow frames. */
+const SLIDE_OUT_MS = 250;
+
+const OPEN_POPUP_TRIGGER = '[aria-haspopup][aria-expanded="true"]';
+const PRESSED_OR_TYPING = ":active, :is(input, textarea, [contenteditable]):focus";
+
+/** `closing` is the slide out, or the wait until the docked sidebar's gap has widened under it. */
+type SidebarPeekPhase = "idle" | "opening" | "shown" | "closing";
+
+/** Shows a collapsed sidebar as a sheet over the page while the mouse is on a trigger or on it. */
+export function createSidebarPeek() {
+  let phase: SidebarPeekPhase = "idle";
+  // Only a pointer that comes from elsewhere opens the sheet. Collapsing can leave it on a
+  // trigger, so it counts as there until it is seen elsewhere.
+  let pointer: "trigger" | "sheet" | "elsewhere" = "trigger";
+  let sheet: HTMLElement | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const triggers = new Set<HTMLElement>();
+  const listeners = new Set<() => void>();
+
+  const after = (delayMs: number, run: () => void) => {
+    clearTimeout(timer);
+    timer = setTimeout(run, delayMs);
+  };
+  const enter = (next: SidebarPeekPhase) => {
+    clearTimeout(timer);
+    if (phase === next) return;
+    phase = next;
+    for (const listener of listeners) listener();
+  };
+  const close = (durationMs: number) => {
+    enter("closing");
+    after(durationMs, () => enter("idle"));
+  };
+
+  const raisedContextMenu = () => {
+    const position = readOpenContextMenuPosition();
+    return position !== undefined && position.x <= (sheet?.offsetWidth ?? 0);
+  };
+  const raisedPopup = () => Boolean(sheet?.querySelector(OPEN_POPUP_TRIGGER));
+  const isHeld = () =>
+    raisedPopup() || raisedContextMenu() || Boolean(sheet?.querySelector(PRESSED_OR_TYPING));
+
+  const locate = (target: EventTarget | null) => {
+    if (!(target instanceof Element)) return "elsewhere";
+    if (sheet?.contains(target)) return "sheet";
+    for (const trigger of triggers) if (trigger.contains(target)) return "trigger";
+    // A card or menu the sheet raised continues it.
+    return target.closest('[data-slot$="-popup"]') ? pointer : "elsewhere";
+  };
+
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getPhase: () => phase,
+    sheetRef(node: HTMLElement | null) {
+      sheet = node;
+    },
+    triggerRef(node: HTMLElement | null) {
+      if (!node) return undefined;
+      triggers.add(node);
+      return () => {
+        triggers.delete(node);
+      };
+    },
+    connect(moveFocusOut: () => void) {
+      const hide = () => {
+        moveFocusOut();
+        close(SLIDE_OUT_MS);
+      };
+      // A hold must be gone for a whole wait: a menu's action may still be moving focus to a field.
+      const hideOnceFree = (wasFree: boolean) =>
+        after(HIDE_AFTER_MS, () => {
+          const free = !isHeld();
+          if (free && wasFree) hide();
+          else hideOnceFree(free);
+        });
+      const movePointer = (to: typeof pointer, pressed: boolean) => {
+        const from = pointer;
+        if (from === to) return;
+        pointer = to;
+        if (phase === "shown") {
+          if (to === "elsewhere") hideOnceFree(!isHeld());
+          else clearTimeout(timer);
+        } else if (phase === "opening") {
+          enter("idle");
+        } else if (from === "elsewhere" && to === "trigger" && !pressed) {
+          if (phase === "closing") {
+            enter("shown");
+          } else {
+            enter("opening");
+            after(OPEN_AFTER_MS, () => enter("shown"));
+          }
+        }
+      };
+      const onPointer = (event: PointerEvent) => {
+        if (event.pointerType === "mouse") movePointer(locate(event.target), event.buttons !== 0);
+      };
+      const onPointerDown = () => {
+        if (phase === "opening") enter("idle");
+      };
+      const onPointerLeave = (event: PointerEvent) => {
+        if (event.pointerType === "mouse") movePointer("elsewhere", false);
+      };
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+        if (phase !== "shown") return;
+        event.preventDefault();
+        hide();
+      };
+      const onBlur = () => {
+        if (phase === "opening") enter("idle");
+        if (phase !== "shown") return;
+        // A native context menu takes the window's focus and hides the pointer from the page.
+        if (raisedContextMenu()) return movePointer("elsewhere", false);
+        if (raisedPopup()) closeOpenPopups();
+        hide();
+      };
+
+      const connection = new AbortController();
+      const { signal } = connection;
+      window.addEventListener("pointermove", onPointer, { capture: true, signal });
+      window.addEventListener("pointerdown", onPointerDown, { capture: true, signal });
+      // Also fires when the page moves under a still pointer.
+      window.addEventListener("pointerover", onPointer, { capture: true, signal });
+      document.documentElement.addEventListener("pointerleave", onPointerLeave, { signal });
+      // Ahead of the window's own Escape handlers, such as stopping the run.
+      document.addEventListener("keydown", onKeyDown, { signal });
+      window.addEventListener("blur", onBlur, { signal });
+      pointer = document.documentElement.matches(":hover") ? "trigger" : "elsewhere";
+      enter("idle");
+      return () => {
+        connection.abort();
+        if (phase === "shown") close(MAX_PANEL_ANIMATION_DURATION_MS);
+        else enter("idle");
+      };
+    },
+  };
+}
+
+export type SidebarPeek = ReturnType<typeof createSidebarPeek>;
+
+const subscribeToNothing = () => () => {};
+
+function useSidebarPeekPhase(peek: SidebarPeek | undefined): SidebarPeekPhase {
+  const getPhase = () => peek?.getPhase() ?? "idle";
+  return useSyncExternalStore(peek?.subscribe ?? subscribeToNothing, getPhase, getPhase);
+}
+
+export function useSidebarPeekShown(peek: SidebarPeek): boolean {
+  return useSidebarPeekPhase(peek) === "shown";
+}
+
+/** Connects `peek` while its sidebar is collapsed and styles the sidebar as the sheet. */
+export function useSidebarPeek(
+  peek: SidebarPeek | undefined,
+  collapsed: boolean,
+  moveFocusOut: () => void,
+) {
+  const phase = useSidebarPeekPhase(peek);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to the window's pointer, Escape and blur while the sidebar is collapsed
+  useEffect(
+    () => (collapsed ? peek?.connect(moveFocusOut) : undefined),
+    [collapsed, moveFocusOut, peek],
+  );
+  const shown = collapsed && phase === "shown";
+  return {
+    shown,
+    // A window drag region takes the pointer from whatever covers it.
+    rootClassName: shown
+      ? "[&_.drag-region]:[-webkit-app-region:initial]! [&~*_.drag-region]:[-webkit-app-region:initial]!"
+      : undefined,
+    // z-50 covers the floating preview (49). The toggle and dialogs share it but come later in the page.
+    containerClassName: cn(
+      (phase === "shown" || phase === "closing") &&
+        "z-50 bg-sidebar transition-[left] duration-(--panel-animation-duration) ease-out [--panel-animation-duration:200ms] motion-reduce:[--panel-animation-duration:0ms]",
+      shown && "left-0! shadow-lg/5",
+    ),
+  };
+}
+
+/** One pixel is enough where a full-screen window stops the cursor, and leaves the page its clicks. */
+export function SidebarPeekEdge({ peek }: { readonly peek: SidebarPeek }) {
+  return (
+    <div
+      aria-hidden="true"
+      className="fixed inset-y-0 left-0 z-49 w-px [-webkit-app-region:no-drag]"
+      data-slot="sidebar-peek-edge"
+      ref={peek.triggerRef}
+    />
+  );
+}
