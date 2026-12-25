@@ -464,7 +464,11 @@ function cardProfiles(provider: ProviderLimits): readonly CardProfile[] {
   }));
 }
 
-/** A hover card. Its columns mean nothing read aloud, so screen readers get sentences instead. */
+/**
+ * A hover card. Its columns mean nothing read aloud, so screen readers get sentences instead.
+ * They come from a label: tooltips are hidden and read through their trigger's description, which
+ * takes in hidden content too.
+ */
 function LimitsCard({
   kind,
   spoken,
@@ -477,19 +481,17 @@ function LimitsCard({
   readonly children: ReactNode;
 }) {
   return (
-    <>
-      <span className="sr-only">{spoken.join("; ")}</span>
-      <span
-        aria-hidden
-        data-limits-card={kind}
-        className={cn(
-          "flex max-h-[calc(var(--available-height)-1rem)] flex-col overflow-y-auto overscroll-contain py-1",
-          className,
-        )}
-      >
-        {children}
-      </span>
-    </>
+    <span
+      role="img"
+      aria-label={spoken.join("; ")}
+      data-limits-card={kind}
+      className={cn(
+        "flex max-h-[calc(var(--available-height)-1rem)] flex-col overflow-y-auto overscroll-contain py-1",
+        className,
+      )}
+    >
+      {children}
+    </span>
   );
 }
 

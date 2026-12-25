@@ -355,7 +355,9 @@ it("keeps every limit in the cards: covered months, averages and old readings", 
   expect(row.element().textContent).not.toContain("monthly");
   await userEvent.hover(row);
   await expect.poll(cardText).toMatch(/Go monthly 95% left Resets in 12d 12h$/i);
-  await expect.element(row).toHaveAccessibleDescription(/^Go monthly: 95% left · resets in 12d/);
+  await expect
+    .element(row)
+    .toHaveAccessibleDescription(/^Go monthly: 95% left · resets in 12d 12h$/);
   // Side by side there is no room for it, but it is still read aloud.
   await userEvent.unhover(row);
   await screen.rerender(show([go("Work", 5), go("Personal", 5)]));
@@ -363,7 +365,7 @@ it("keeps every limit in the cards: covered months, averages and old readings", 
   await expect
     .element(row)
     .toHaveAccessibleDescription(
-      /^Work · OpenCode Go, .*Go monthly: 95% left · resets in 12d.*; Personal/,
+      /^Work · OpenCode Go, .*Go monthly: 95% left · resets in 12d.*; Personal · OpenCode Go, .* · resets in 12d 12h$/,
     );
 });
 
