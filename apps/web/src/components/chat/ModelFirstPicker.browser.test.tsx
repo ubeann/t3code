@@ -363,6 +363,21 @@ it("lines up the account names, whatever the letters on their badges", async () 
   expect(left("Work")).toBe(left("Personal"));
 });
 
+it("lines up the name of an account without a badge", async () => {
+  const { accentColor: _accentColor, ...plain } = studio;
+  await using _picker = await openPicker({
+    providers: [work, plain],
+    initial: { instanceId: STUDIO, model: "gpt-6.3-astra" },
+  });
+  const panel = page.getByText("Account", { exact: true }).element().closest("div")!.parentElement!;
+  const left = (name: string) =>
+    [...panel.querySelectorAll("span")]
+      .find((span) => span.childElementCount === 0 && span.textContent === name)!
+      .getBoundingClientRect().left;
+  expect(panel.textContent).toBe("AccountStudio94% left");
+  expect(left("Studio")).toBe(left("Account"));
+});
+
 it("picks the searched model on the account clicked beside it", async () => {
   await using _picker = await openPicker();
   await userEvent.type(search, "haiku");

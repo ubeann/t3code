@@ -40,7 +40,7 @@ function StepSlider({
         <span
           key={index}
           aria-hidden
-          className="absolute inset-y-2.5 w-px bg-foreground/28"
+          className="absolute inset-y-2.5 w-px bg-foreground/40"
           style={{ insetInlineStart: at(index) }}
         />
       ))}

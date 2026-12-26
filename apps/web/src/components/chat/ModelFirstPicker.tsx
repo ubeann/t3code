@@ -1489,7 +1489,9 @@ function AccountPicker(props: {
   if (entries.length === 0) return null;
   const rowText = (entry: ProviderInstanceEntry) => (
     <>
-      <AccountBadge column entry={entry} entries={props.instanceEntries} />
+      <span className={PANEL_MARK}>
+        <AccountBadge column entry={entry} entries={props.instanceEntries} />
+      </span>
       <span dir="auto" className="min-w-0 truncate">
         {entry.displayName}
       </span>
