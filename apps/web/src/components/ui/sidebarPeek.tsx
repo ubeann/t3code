@@ -6,6 +6,7 @@ import { cn } from "~/lib/utils";
 import { readOpenContextMenuPosition } from "~/localApi";
 
 const OPEN_AFTER_MS = 100;
+const OPEN_FROM_EDGE_AFTER_MS = 300;
 const HIDE_AFTER_MS = 250;
 /** The 200 ms slide in `useSidebarPeek`, plus a few slow frames. */
 const SLIDE_OUT_MS = 250;
@@ -16,12 +17,21 @@ const PRESSED_OR_TYPING = ":active, :is(input, textarea, [contenteditable]):focu
 /** `closing` is the slide out, or the wait until the docked sidebar's gap has widened under it. */
 type SidebarPeekPhase = "idle" | "opening" | "shown" | "closing";
 
+interface SidebarPeekOptions {
+  /** The pointer is at a window edge that opens the sheet, after a longer rest than a trigger. */
+  readonly isAtEdge?: (event: PointerEvent) => boolean;
+  /** Something drawn over the sheet from outside it, such as a browser page. */
+  readonly isOverSheet?: (target: Element) => boolean;
+  /** A press or focus inside the sheet. */
+  readonly onUse?: () => void;
+}
+
 /** Shows a collapsed sidebar as a sheet over the page while the mouse is on a trigger or on it. */
-export function createSidebarPeek() {
+export function createSidebarPeek({ isAtEdge, isOverSheet, onUse }: SidebarPeekOptions = {}) {
   let phase: SidebarPeekPhase = "idle";
   // Only a pointer that comes from elsewhere opens the sheet. Collapsing can leave it on a
   // trigger, so it counts as there until it is seen elsewhere.
-  let pointer: "trigger" | "sheet" | "elsewhere" = "trigger";
+  let pointer: "trigger" | "edge" | "sheet" | "elsewhere" = "trigger";
   let sheet: HTMLElement | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const triggers = new Set<HTMLElement>();
@@ -44,18 +54,27 @@ export function createSidebarPeek() {
 
   const raisedContextMenu = () => {
     const position = readOpenContextMenuPosition();
-    return position !== undefined && position.x <= (sheet?.offsetWidth ?? 0);
+    const box = sheet?.getBoundingClientRect();
+    return position !== undefined && box && position.x >= box.left && position.x <= box.right;
   };
   const raisedPopup = () => Boolean(sheet?.querySelector(OPEN_POPUP_TRIGGER));
   const isHeld = () =>
     raisedPopup() || raisedContextMenu() || Boolean(sheet?.querySelector(PRESSED_OR_TYPING));
 
-  const locate = (target: EventTarget | null) => {
+  const isInSheet = (target: Element) =>
+    Boolean(sheet?.contains(target)) || Boolean(isOverSheet?.(target));
+
+  const locate = (event: PointerEvent) => {
+    const { target } = event;
     if (!(target instanceof Element)) return "elsewhere";
-    if (sheet?.contains(target)) return "sheet";
+    if (isInSheet(target)) return "sheet";
+    if (isAtEdge?.(event)) return "edge";
     for (const trigger of triggers) if (trigger.contains(target)) return "trigger";
-    // A card or menu the sheet raised continues it.
-    return target.closest('[data-slot$="-popup"]') ? pointer : "elsewhere";
+    // A card or menu the sheet raised continues it, as do window controls lying over it.
+    const continuesSheet =
+      target.closest('[data-slot$="-popup"]') ??
+      (phase === "shown" ? target.closest("[data-workspace-titlebar-controls]") : null);
+    return continuesSheet ? pointer : "elsewhere";
   };
 
   return {
@@ -76,7 +95,8 @@ export function createSidebarPeek() {
         triggers.delete(node);
       };
     },
-    connect(moveFocusOut: () => void) {
+    connect(moveFocusOut: () => void, view: Window = window) {
+      const { document } = view;
       const hide = () => {
         moveFocusOut();
         close(SLIDE_OUT_MS);
@@ -97,20 +117,27 @@ export function createSidebarPeek() {
           else clearTimeout(timer);
         } else if (phase === "opening") {
           enter("idle");
-        } else if (from === "elsewhere" && to === "trigger" && !pressed) {
+        } else if (from === "elsewhere" && (to === "trigger" || to === "edge") && !pressed) {
           if (phase === "closing") {
             enter("shown");
           } else {
             enter("opening");
-            after(OPEN_AFTER_MS, () => enter("shown"));
+            after(to === "edge" ? OPEN_FROM_EDGE_AFTER_MS : OPEN_AFTER_MS, () => enter("shown"));
           }
         }
       };
       const onPointer = (event: PointerEvent) => {
-        if (event.pointerType === "mouse") movePointer(locate(event.target), event.buttons !== 0);
+        if (event.pointerType === "mouse") movePointer(locate(event), event.buttons !== 0);
       };
-      const onPointerDown = () => {
+      const cancelOpening = () => {
         if (phase === "opening") enter("idle");
+      };
+      const reportUse = ({ target }: Event) => {
+        if (phase === "shown" && target instanceof Element && isInSheet(target)) onUse?.();
+      };
+      const onPointerDown = (event: PointerEvent) => {
+        cancelOpening();
+        reportUse(event);
       };
       const onPointerLeave = (event: PointerEvent) => {
         if (event.pointerType === "mouse") movePointer("elsewhere", false);
@@ -122,8 +149,10 @@ export function createSidebarPeek() {
         hide();
       };
       const onBlur = () => {
-        if (phase === "opening") enter("idle");
+        cancelOpening();
         if (phase !== "shown") return;
+        // A press on a browser page is only seen here, as the page taking the window's focus.
+        if (document.activeElement && isOverSheet?.(document.activeElement)) return onUse?.();
         // A native context menu takes the window's focus and hides the pointer from the page.
         if (raisedContextMenu()) return movePointer("elsewhere", false);
         if (raisedPopup()) closeOpenPopups();
@@ -132,14 +161,17 @@ export function createSidebarPeek() {
 
       const connection = new AbortController();
       const { signal } = connection;
-      window.addEventListener("pointermove", onPointer, { capture: true, signal });
-      window.addEventListener("pointerdown", onPointerDown, { capture: true, signal });
+      view.addEventListener("pointermove", onPointer, { capture: true, signal });
+      view.addEventListener("pointerdown", onPointerDown, { capture: true, signal });
+      // Scrolling beside the edge is not asking for the sheet.
+      view.addEventListener("wheel", cancelOpening, { capture: true, passive: true, signal });
+      document.addEventListener("focusin", reportUse, { signal });
       // Also fires when the page moves under a still pointer.
-      window.addEventListener("pointerover", onPointer, { capture: true, signal });
+      view.addEventListener("pointerover", onPointer, { capture: true, signal });
       document.documentElement.addEventListener("pointerleave", onPointerLeave, { signal });
       // Ahead of the window's own Escape handlers, such as stopping the run.
       document.addEventListener("keydown", onKeyDown, { signal });
-      window.addEventListener("blur", onBlur, { signal });
+      view.addEventListener("blur", onBlur, { signal });
       pointer = document.documentElement.matches(":hover") ? "trigger" : "elsewhere";
       enter("idle");
       return () => {
@@ -155,7 +187,7 @@ export type SidebarPeek = ReturnType<typeof createSidebarPeek>;
 
 const subscribeToNothing = () => () => {};
 
-function useSidebarPeekPhase(peek: SidebarPeek | undefined): SidebarPeekPhase {
+export function useSidebarPeekPhase(peek: SidebarPeek | undefined): SidebarPeekPhase {
   const getPhase = () => peek?.getPhase() ?? "idle";
   return useSyncExternalStore(peek?.subscribe ?? subscribeToNothing, getPhase, getPhase);
 }

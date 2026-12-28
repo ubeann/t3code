@@ -37,6 +37,9 @@ export interface PanelLayoutControlsProps {
   rightPanelOpen: boolean;
   rightPanelShortcutLabel: string | null;
   rightPanelUnavailableLabel?: string;
+  /** Something opened in the hidden panel that the user has not seen. */
+  rightPanelUnseen?: boolean;
+  rightPanelToggleRef?: (node: HTMLElement | null) => (() => void) | undefined;
   onToggleTerminal: () => void;
   onToggleThreadPanel: () => void;
   onToggleRightPanel: () => void;
@@ -57,6 +60,8 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   rightPanelOpen,
   rightPanelShortcutLabel,
   rightPanelUnavailableLabel,
+  rightPanelUnseen = false,
+  rightPanelToggleRef,
   onToggleTerminal,
   onToggleThreadPanel,
   onToggleRightPanel,
@@ -140,7 +145,8 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           side="bottom"
         >
           <Toggle
-            className="shrink-0 [-webkit-app-region:no-drag]"
+            ref={rightPanelToggleRef}
+            className="relative shrink-0 [-webkit-app-region:no-drag]"
             pressed={rightPanelOpen}
             onPointerDown={() => {
               // The press moves focus onto this button, so read where it was first.
@@ -157,13 +163,24 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
               onToggleRightPanel();
               if (shouldFocusChat) requestWorkspaceContentFocus(ownerDocument);
             }}
-            aria-label={gt`Toggle right panel`}
+            aria-label={
+              rightPanelUnseen
+                ? gt`Toggle right panel, with something new in it`
+                : gt`Toggle right panel`
+            }
             data-right-panel-toggle
             variant="ghost"
             size="sm"
             disabled={!rightPanelAvailable}
           >
             <PanelRightIcon className="size-4" />
+            {rightPanelUnseen ? (
+              <span
+                aria-hidden
+                className="absolute top-1 right-1 size-1.5 rounded-full bg-primary"
+                data-right-panel-unseen
+              />
+            ) : null}
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}
@@ -244,7 +261,7 @@ export function WorkspaceTitlebarControls(props: {
     const toggle = controlsRef.current?.querySelector("[data-thread-panel-toggle]");
     const panel = toggle?.ownerDocument.querySelector("[data-preview-panel-mode='inline']");
     const timing = panel?.getAnimations()[0]?.effect?.getTiming();
-    if (!toggle || !panel || !timing) return;
+    if (!toggle || !panel || !timing || panel.closest("[data-right-panel-over-chat]")) return;
     // The header's toggle was just removed, so slide this one in from where it sat.
     const headerRight = panel.getBoundingClientRect().left - THREAD_PANEL_HEADER_INSET_PX;
     const offset = headerRight - toggle.getBoundingClientRect().right;

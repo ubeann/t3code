@@ -64,6 +64,8 @@ interface RightPanelActionsInput {
   readonly diffOpen: boolean;
   readonly previewPanelOpen: boolean;
   readonly rightPanelOpen: boolean;
+  /** The open panel covers the chat; hiding it is a glance away, so nothing floats in its place. */
+  readonly rightPanelOverChat: boolean;
   readonly canMaximizeRightPanel: boolean;
   readonly rightPanelMaximized: boolean;
   readonly supportsPullRequests: boolean;
@@ -104,6 +106,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     diffOpen,
     previewPanelOpen,
     rightPanelOpen,
+    rightPanelOverChat,
     canMaximizeRightPanel,
     rightPanelMaximized,
     supportsPullRequests,
@@ -215,7 +218,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       activeRightPanelSurface.resourceId === focusedTabId
     )
       requestWorkspaceContentFocus(view.document);
-    closeRightPanel(activeThreadRef, activeRightPanelSurface);
+    closeRightPanel(activeThreadRef, rightPanelOverChat ? null : activeRightPanelSurface);
   };
   const closePreviewPanelStable = useStableCallback(closePreviewPanel);
   const togglePreviewPanel = () => {

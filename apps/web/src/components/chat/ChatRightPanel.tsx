@@ -1,6 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
+import { cn } from "~/lib/utils";
 import { useThreadPreviewState } from "../../previewStateStore";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { RightPanelTabs, type RightPanelTabsProps } from "../RightPanelTabs";
@@ -22,6 +23,11 @@ type ChatRightPanelProps = Omit<
   readonly widthStorageKey: string | undefined;
   readonly sheetAnimationDurationMs: number;
   readonly onCloseSheet: () => void;
+  /** Lies over the chat column instead of beside it. */
+  readonly overChat: boolean;
+  /** Hidden with its content still mounted. */
+  readonly parked: boolean;
+  readonly overChatRef: (node: HTMLElement | null) => void;
 };
 
 /**
@@ -37,28 +43,44 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     widthStorageKey,
     sheetAnimationDurationMs,
     onCloseSheet,
+    overChat,
+    parked,
+    overChatRef,
     maximized,
     layoutControls,
+    pinControl,
     ...tabs
   } = props;
   const inlineSize = usePreviewPanelInlineSize({
     container: workspaceLayoutElement,
     widthStorageKey,
+    overSibling: overChat,
   });
   const previewState = useThreadPreviewState(threadRef);
   const resolvePreviewRuntimeTabId = (tabId: string) =>
     previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId);
   if (!sheet) {
     return (
-      <RightPanelTabs
-        {...tabs}
-        mode="inline"
-        maximized={maximized}
-        inlineSize={inlineSize}
-        previewSessions={previewState.sessions}
-        desktopByTabId={previewState.desktopByTabId}
-        previewRuntimeTabId={resolvePreviewRuntimeTabId}
-      />
+      // Wraps both layouts, so pinning never remounts the content.
+      <div
+        ref={overChatRef}
+        className={cn(
+          overChat ? "absolute inset-y-0 right-0 z-10 shadow-lg/5" : "contents",
+          parked && "invisible",
+        )}
+        data-right-panel-over-chat={overChat ? "" : undefined}
+      >
+        <RightPanelTabs
+          {...tabs}
+          mode="inline"
+          maximized={maximized}
+          pinControl={pinControl}
+          inlineSize={inlineSize}
+          previewSessions={previewState.sessions}
+          desktopByTabId={previewState.desktopByTabId}
+          previewRuntimeTabId={resolvePreviewRuntimeTabId}
+        />
+      </div>
     );
   }
   return (

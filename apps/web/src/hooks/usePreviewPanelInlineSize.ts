@@ -15,6 +15,8 @@ const PREVIEW_PANEL_MIN_WIDTH = 360;
 const PREVIEW_PANEL_MAX_WIDTH_FRACTION = 0.7;
 /** Below this, the sibling chat column's composer overflows. */
 const SIBLING_COLUMN_MIN_WIDTH = 360;
+/** Left uncovered beside a panel over the chat, so there is chat to click. */
+const UNCOVERED_COLUMN_MIN_WIDTH = 80;
 const PREVIEW_PANEL_DEFAULT_WIDTH = 540;
 
 export function usePreviewPanelInlineSize(
@@ -23,12 +25,15 @@ export function usePreviewPanelInlineSize(
     readonly widthStorageKey?: string | undefined;
     readonly defaultWidth?: number | undefined;
     readonly container?: HTMLElement | null | undefined;
+    /** The panel lies over its sibling column instead of sharing the row with it. */
+    readonly overSibling?: boolean | undefined;
   } = {},
 ): PreviewPanelInlineSize {
   const enabled = options.enabled ?? true;
   const container = options.container;
+  const overSibling = options.overSibling ?? false;
   const [maxWidth, setMaxWidth] = useState(() =>
-    getPreviewPanelMaxWidth(typeof window === "undefined" ? 1280 : window.innerWidth),
+    getPreviewPanelMaxWidth(typeof window === "undefined" ? 1280 : window.innerWidth, overSibling),
   );
   const { width, handlers } = useResizableWidth({
     storageKey: options.widthStorageKey ?? PREVIEW_PANEL_WIDTH_STORAGE_KEY,
@@ -45,7 +50,7 @@ export function usePreviewPanelInlineSize(
     // drag, but an unchanged cap skips re-rendering the owner.
     let rowWidth: number | undefined;
     const updateMaxWidth = () => {
-      setMaxWidth(getPreviewPanelMaxWidth(view.innerWidth, rowWidth));
+      setMaxWidth(getPreviewPanelMaxWidth(view.innerWidth, overSibling, rowWidth));
     };
     let frame = 0;
     const onResize = () => {
@@ -78,10 +83,17 @@ export function usePreviewPanelInlineSize(
   return { width, handlers, observeRow };
 }
 
-function getPreviewPanelMaxWidth(viewportWidth: number, containerWidth?: number): number {
-  const fractionCap = Math.floor(viewportWidth * PREVIEW_PANEL_MAX_WIDTH_FRACTION);
+function getPreviewPanelMaxWidth(
+  viewportWidth: number,
+  overSibling: boolean,
+  containerWidth?: number,
+): number {
+  const fractionCap = overSibling
+    ? viewportWidth
+    : Math.floor(viewportWidth * PREVIEW_PANEL_MAX_WIDTH_FRACTION);
+  const siblingWidth = overSibling ? UNCOVERED_COLUMN_MIN_WIDTH : SIBLING_COLUMN_MIN_WIDTH;
   const containerCap =
-    containerWidth === undefined ? Infinity : Math.floor(containerWidth) - SIBLING_COLUMN_MIN_WIDTH;
+    containerWidth === undefined ? Infinity : Math.floor(containerWidth) - siblingWidth;
   // Keep max >= min; an inverted clamp would overwrite the saved width on drag end.
   return Math.max(PREVIEW_PANEL_MIN_WIDTH, Math.min(fractionCap, containerCap));
 }

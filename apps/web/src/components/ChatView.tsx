@@ -483,6 +483,11 @@ import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
+import {
+  RightPanelPinControl,
+  staysMountedWhileHidden,
+  useRightPanelOverChat,
+} from "./chat/rightPanelOverChat";
 import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
@@ -1342,26 +1347,47 @@ export default function ChatView(props: ChatViewProps) {
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
   const previewPanelOpen = activeRightPanelSurface?.kind === "preview" && browserAvailable;
   const rightPanelOpen = rightPanelState.isOpen;
+  const rightPanelOverChat = useRightPanelOverChat({
+    threadRef: activeThreadRef,
+    offered: !embedded && !prefersPlanSidebarSheet && rightPanelState.maximized !== true,
+    available: activeThread?.projectId !== undefined,
+    open: rightPanelOpen,
+    workspaceElement: workspaceLayoutElement,
+    onHide: () => closePreviewPanelStable(),
+  });
+  // Includes a glance, during which the stored panel stays closed.
+  const rightPanelShown = rightPanelOverChat.shown;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   // `usePanelPresence` keeps the last open value and compares it by identity, so it takes the
   // store's own object. An object built in this render is new each time, and renders forever.
   const rightPanelPresence = usePanelPresence(
-    rightPanelOpen && activeThreadRef !== null,
+    rightPanelShown && activeThreadRef !== null,
     storedRightPanelState,
     panelAnimationsActive,
     activeThreadKey,
     panelAnimationDurationMs,
   );
-  const rightPanelPresent = rightPanelPresence.present;
+  const rightPanelParked =
+    rightPanelOverChat.keepsMounted &&
+    !rightPanelPresence.present &&
+    staysMountedWhileHidden(
+      storedRightPanelState.surfaces.find(
+        (surface) => surface.id === storedRightPanelState.activeSurfaceId,
+      ) ?? null,
+    );
+  const rightPanelPresent = rightPanelPresence.present || rightPanelParked;
   const rightPanelControlsInPanel =
     shouldUsePlanSidebarSheet && rightPanelPresent && rightPanelOpen;
-  const rightPanelControlsAtRoot = rightPanelPresent && !shouldUsePlanSidebarSheet;
+  // Over the chat, the controls stay put: the chat column would draw them under the panel.
+  const rightPanelControlsAtRoot =
+    (rightPanelPresent || rightPanelOverChat.over) && !shouldUsePlanSidebarSheet;
   // What the panel draws, which outlives `rightPanelState` while the panel animates closed.
+  const drawnRightPanelState = rightPanelParked ? storedRightPanelState : rightPanelPresence.value;
   const renderedRightPanelState =
-    rightPanelPresence.value !== null && poppedOut
-      ? withoutConversationSurfaces(rightPanelPresence.value)
-      : rightPanelPresence.value;
+    drawnRightPanelState !== null && poppedOut
+      ? withoutConversationSurfaces(drawnRightPanelState)
+      : drawnRightPanelState;
   const renderedRightPanelSurfaces = renderedRightPanelState?.surfaces ?? [];
   const renderedRightPanelSurface =
     renderedRightPanelSurfaces.find(
@@ -1369,13 +1395,15 @@ export default function ChatView(props: ChatViewProps) {
     ) ?? null;
   const previewMiniPlayerVisible = shouldRenderPreviewMiniPlayer(
     activePreviewMiniPlayer?.source ?? null,
-    renderedRightPanelSurface,
+    rightPanelParked ? null : renderedRightPanelSurface,
   );
   const canMaximizeRightPanel = rightPanelOpen;
   // An embedded side chat has no panel; a stale maximized flag would hide its own column.
   const rightPanelMaximized =
     !embedded && canMaximizeRightPanel && rightPanelState.maximized === true;
-  const inlineRightPanelOwnsTitleBar = rightPanelOpen && !shouldUsePlanSidebarSheet;
+  // An open panel that takes its width from the chat.
+  const rightPanelNarrowsChat = rightPanelOpen && !rightPanelOverChat.over;
+  const inlineRightPanelOwnsTitleBar = rightPanelNarrowsChat && !shouldUsePlanSidebarSheet;
   const [threadPanelPopoverHandle] = useState(PopoverCreateHandle);
   const [chatCanvasStore] = useState(createChatCanvasStore);
 
@@ -2386,7 +2414,7 @@ export default function ChatView(props: ChatViewProps) {
     chatCanvasStore,
     (state) =>
       resolveChatCanvasModel({
-        measurements: selectCanvasMeasurements(state, rightPanelOpen),
+        measurements: selectCanvasMeasurements(state, rightPanelNarrowsChat),
         detailsCardMeasurement: state.detailsCardMeasurement,
         threadRef: detailsCardThread,
         preview: canvasPreview,
@@ -2940,6 +2968,7 @@ export default function ChatView(props: ChatViewProps) {
     diffOpen,
     previewPanelOpen,
     rightPanelOpen,
+    rightPanelOverChat: rightPanelOverChat.over,
     canMaximizeRightPanel,
     rightPanelMaximized,
     supportsPullRequests,
@@ -4078,11 +4107,11 @@ export default function ChatView(props: ChatViewProps) {
     <ThreadRightPanelSurfaceContent
       surface={renderedRightPanelSurface}
       surfaces={renderedRightPanelSurfaces}
-      activeSurfaceId={activeRightPanelSurface?.id ?? null}
+      activeSurfaceId={rightPanelShown ? (renderedRightPanelSurface?.id ?? null) : null}
       threadRef={activeThreadRef}
       serverThreadRef={routeKind === "server" ? routeThreadRef : null}
       environmentId={activeThread.environmentId}
-      visible={rightPanelOpen}
+      visible={rightPanelShown}
       composerDraftTarget={composerDraftTarget}
       keybindings={keybindings}
       previewScripts={activeProject ? activeProjectScripts : undefined}
@@ -4143,6 +4172,8 @@ export default function ChatView(props: ChatViewProps) {
     threadPanelShortcutLabel: shortcutLabelForCommand(keybindings, "threadPanel.toggle"),
     rightPanelAvailable: activeProject !== null,
     rightPanelOpen,
+    rightPanelUnseen: rightPanelOverChat.unseen,
+    rightPanelToggleRef: rightPanelOverChat.toggleRef,
     rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
     onToggleTerminal: toggleTerminalVisibilityStable,
     onToggleThreadPanel: toggleThreadPanelStable,
@@ -4155,14 +4186,16 @@ export default function ChatView(props: ChatViewProps) {
   const panelToggleControls = (
     <PanelLayoutControls
       {...panelToggleControlProps}
-      showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+      showThreadPanelControl={
+        !inlineRightPanelOwnsTitleBar && !(rightPanelOverChat.over && rightPanelShown)
+      }
     />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
   const panelLayoutControls = (
     <WorkspaceTitlebarControls
       showMaximizeControl={!shouldUsePlanSidebarSheet}
-      rightPanelOpen={rightPanelOpen}
+      rightPanelOpen={rightPanelShown}
       animationsActive={panelAnimationsActive}
       maximized={rightPanelMaximized}
       onToggleMaximized={toggleRightPanelMaximizedStable}
@@ -4190,7 +4223,11 @@ export default function ChatView(props: ChatViewProps) {
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
-      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
+      className={cn(
+        "relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background",
+        // A window drag region takes the pointer from whatever covers it.
+        rightPanelOverChat.glancing && "[&_.drag-region]:[-webkit-app-region:initial]!",
+      )}
     >
       {embedded ? null : (
         <DeviceSetupDialogHost threadKey={activeThreadKey} threadRef={activeThreadRef} />
@@ -4200,6 +4237,7 @@ export default function ChatView(props: ChatViewProps) {
         className={cn(
           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
           rightPanelMaximized ? "w-0 flex-none" : "flex-1",
+          rightPanelOverChat.over && "isolate",
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
         data-chat-column
@@ -4274,7 +4312,7 @@ export default function ChatView(props: ChatViewProps) {
               enabled: threadFindEnabled,
             }}
             store={chatCanvasStore}
-            rightPanelOpen={rightPanelOpen}
+            rightPanelOpen={rightPanelNarrowsChat}
             threadRef={detailsCardThread}
             preview={canvasPreview}
             detailsCardTopInset={isThreadFindActive ? THREAD_FIND_BAR_RESERVED_HEIGHT : 0}
@@ -4941,7 +4979,18 @@ export default function ChatView(props: ChatViewProps) {
           }
           sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
           onCloseSheet={closePreviewPanelStable}
-          open={rightPanelOpen}
+          open={rightPanelShown}
+          overChat={rightPanelOverChat.over}
+          parked={rightPanelParked}
+          overChatRef={rightPanelOverChat.sheetRef}
+          pinControl={
+            rightPanelMaximized ? null : (
+              <RightPanelPinControl
+                pinned={rightPanelOverChat.pinned}
+                onToggle={rightPanelOverChat.onTogglePinned}
+              />
+            )
+          }
           keybindings={keybindings}
           getShortcutContext={getShortcutContextStable}
           maximized={rightPanelMaximized}

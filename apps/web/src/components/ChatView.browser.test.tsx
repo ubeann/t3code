@@ -38,12 +38,13 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
+import appStyles from "~/index.css?inline";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
 import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
@@ -1794,4 +1795,155 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
     expect(document.querySelector('[data-mobile="true"][data-open]')).not.toBeNull(),
   );
   await expect.element(search).not.toBeInTheDocument();
+});
+
+const CHAT_POINT = { x: 420, y: 300 };
+
+const movePointerTo = (position: { x: number; y: number }) =>
+  userEvent.hover(page.elementLocator(document.body), { position, force: true });
+
+async function openThreadWithPanel({ pinned = false } = {}) {
+  await page.viewport(1400, 800);
+  localStorage.setItem("t3code:right-panel-pinned", String(pinned));
+  const thread = threadWithHistory("alpha", 2);
+  const other = threadWithHistory("beta", 2);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const threadKey = scopedThreadKey(threadRef);
+  useRightPanelStore.setState({
+    byThreadKey: {
+      [threadKey]: {
+        isOpen: false,
+        activeSurfaceId: "files",
+        surfaces: [{ id: "files", kind: "files" }],
+      },
+    },
+  });
+  await using stack = new AsyncDisposableStack();
+  // Only these tests measure layout; the rest of the file runs unstyled.
+  const styles = document.createElement("style");
+  styles.textContent = appStyles;
+  document.head.append(styles);
+  stack.defer(() => styles.remove());
+  stack.use(installFakeEnvironment([thread, other]));
+  const app = stack.use(await openApp(`/${ENVIRONMENT_ID}/${thread.id}`));
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  const toggle = page.getByRole("button", { name: /^Toggle right panel/ });
+  await expect.element(toggle).toBeEnabled();
+  await movePointerTo(CHAT_POINT);
+  const panel = () => document.querySelector<HTMLElement>('[data-preview-panel-mode="inline"]');
+  const chat = () => document.querySelector<HTMLElement>("[data-chat-column]")!;
+  const disposables = stack.move();
+  return {
+    app,
+    threadRef,
+    other,
+    toggle,
+    panel,
+    chatWidth: () => chat().getBoundingClientRect().width,
+    isOut: () => {
+      const element = panel();
+      return element !== null && !element.inert && element.getBoundingClientRect().width > 300;
+    },
+    isStoredOpen: () => useRightPanelStore.getState().byThreadKey[threadKey]?.isOpen === true,
+    [Symbol.asyncDispose]: () => disposables.disposeAsync(),
+  };
+}
+
+type ThreadWithPanel = Awaited<ReturnType<typeof openThreadWithPanel>>;
+const expectOut = (view: ThreadWithPanel, out: boolean) =>
+  vi.waitFor(() => expect(view.isOut()).toBe(out));
+
+describe("right panel over the chat", () => {
+  it("glances on hover without taking focus or width from the chat", async () => {
+    await using view = await openThreadWithPanel();
+    const width = view.chatWidth();
+    await userEvent.click(page.getByTestId("composer-editor"));
+    await userEvent.hover(view.toggle);
+    await expectOut(view, true);
+    expect(view.chatWidth()).toBe(width);
+    expect(view.isStoredOpen()).toBe(false);
+    await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
+
+    await userEvent.hover(page.getByRole("button", { name: "Maximize panel" }));
+    await userEvent.hover(page.getByRole("button", { name: "Pin panel beside the chat" }));
+    const content = view.panel()!;
+    await movePointerTo(CHAT_POINT);
+    await expectOut(view, false);
+    // Hidden, not unmounted.
+    expect(view.panel()).toBe(content);
+  });
+
+  it("stays after a press inside, and a click on the chat hides it", async () => {
+    await using view = await openThreadWithPanel();
+    const width = view.chatWidth();
+    await userEvent.hover(view.toggle);
+    await expectOut(view, true);
+    await userEvent.click(page.elementLocator(view.panel()!));
+    expect(view.isStoredOpen()).toBe(true);
+    await userEvent.keyboard("{Escape}");
+    await movePointerTo(CHAT_POINT);
+    expect(view.isOut()).toBe(true);
+    expect(view.chatWidth()).toBe(width);
+
+    await userEvent.click(page.elementLocator(document.body), {
+      position: CHAT_POINT,
+      force: true,
+    });
+    await expectOut(view, false);
+    expect(view.isStoredOpen()).toBe(false);
+  });
+
+  it("keeps a glance when its button is clicked and hides on the next click", async () => {
+    await using view = await openThreadWithPanel();
+    await userEvent.hover(view.toggle);
+    await expectOut(view, true);
+    await userEvent.click(view.toggle);
+    expect(view.isStoredOpen()).toBe(true);
+    await movePointerTo(CHAT_POINT);
+    expect(view.isOut()).toBe(true);
+    await userEvent.click(view.toggle);
+    await expectOut(view, false);
+  });
+
+  it("pins beside the chat without remounting, and a chat click then leaves it", async () => {
+    await using view = await openThreadWithPanel();
+    const width = view.chatWidth();
+    await userEvent.click(view.toggle);
+    await expectOut(view, true);
+    const content = view.panel();
+    await userEvent.click(page.getByRole("button", { name: "Pin panel beside the chat" }));
+    await vi.waitFor(() => expect(view.chatWidth()).toBeLessThan(width - 300));
+    expect(view.panel()).toBe(content);
+    await userEvent.click(page.elementLocator(document.body), {
+      position: CHAT_POINT,
+      force: true,
+    });
+    expect(view.isOut()).toBe(true);
+
+    await userEvent.click(page.getByRole("button", { name: "Unpin panel from beside the chat" }));
+    await vi.waitFor(() => expect(view.chatWidth()).toBe(width));
+    expect(view.isOut()).toBe(true);
+  });
+
+  it("holds back a panel that opens by itself and marks the button until it is seen", async () => {
+    await using view = await openThreadWithPanel();
+    await act(() => useRightPanelStore.getState().revealSurface(view.threadRef, "files"));
+    await expect
+      .element(page.getByRole("button", { name: "Toggle right panel, with something new in it" }))
+      .toBeVisible();
+    expect(view.isOut()).toBe(false);
+    await userEvent.hover(view.toggle);
+    await expectOut(view, true);
+    await expect
+      .element(page.getByRole("button", { name: "Toggle right panel", exact: true }))
+      .toBeVisible();
+  });
+
+  it("hides when another thread opens, so it does not cover the chat on the way back", async () => {
+    await using view = await openThreadWithPanel();
+    await userEvent.click(view.toggle);
+    await expectOut(view, true);
+    await act(() => view.app.router.navigate({ href: `/${ENVIRONMENT_ID}/${view.other.id}` }));
+    await vi.waitFor(() => expect(view.isStoredOpen()).toBe(false));
+  });
 });
