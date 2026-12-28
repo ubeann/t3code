@@ -1397,6 +1397,8 @@ export default function ChatView(props: ChatViewProps) {
     activePreviewMiniPlayer?.source ?? null,
     rightPanelParked ? null : renderedRightPanelSurface,
   );
+  // The chat then needs a stacking context of its own, or its overlays paint over the panel.
+  const rightPanelCoversChat = rightPanelOverChat.over && rightPanelPresence.present;
   const canMaximizeRightPanel = rightPanelOpen;
   // An embedded side chat has no panel; a stale maximized flag would hide its own column.
   const rightPanelMaximized =
@@ -2400,6 +2402,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadRef &&
     activePreviewMiniPlayer &&
     previewMiniPlayerVisible &&
+    !rightPanelCoversChat &&
     (activePreviewMiniPlayer.source.kind === "device" || canOperatePreview)
       ? activePreviewMiniPlayer
       : null;
@@ -4237,7 +4240,7 @@ export default function ChatView(props: ChatViewProps) {
         className={cn(
           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
           rightPanelMaximized ? "w-0 flex-none" : "flex-1",
-          rightPanelOverChat.over && "isolate",
+          rightPanelCoversChat && "isolate",
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
         data-chat-column

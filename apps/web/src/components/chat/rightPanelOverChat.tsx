@@ -1,68 +1,22 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useGT } from "gt-react";
 import { PinIcon, PinOffIcon } from "lucide-react";
-import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
-import { create } from "zustand";
 
-import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { type RightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
-import { isThreadPoppedOut } from "~/threadPopoutStore";
 import { dockFloatingPreviewInPanel } from "../preview/agentOpenedPreviews";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { createSidebarPeek, useSidebarPeekPhase } from "../ui/sidebarPeek";
 import { Toggle } from "../ui/toggle";
-
-const PINNED_STORAGE_KEY = "t3code:right-panel-pinned";
-
-/** Threads whose panel something other than the user opened, and that the user has not seen. */
-const useUnseenPanelStore = create<{ readonly threadKeys: ReadonlySet<string> }>(() => ({
-  threadKeys: new Set(),
-}));
-
-function setPanelUnseen(threadKey: string, unseen: boolean) {
-  const { threadKeys } = useUnseenPanelStore.getState();
-  if (threadKeys.has(threadKey) === unseen) return;
-  const next = new Set(threadKeys);
-  if (unseen) next.add(threadKey);
-  else next.delete(threadKey);
-  useUnseenPanelStore.setState({ threadKeys: next });
-}
-
-function hidePanels(matches: (threadKey: string) => boolean) {
-  const { byThreadKey } = useRightPanelStore.getState();
-  const hidden = Object.entries(byThreadKey).filter(
-    ([threadKey, panel]) => panel.isOpen && !panel.maximized && matches(threadKey),
-  );
-  if (hidden.length === 0) return;
-  useRightPanelStore.setState({
-    byThreadKey: {
-      ...byThreadKey,
-      ...Object.fromEntries(
-        hidden.map(([threadKey, panel]) => [threadKey, { ...panel, isOpen: false }]),
-      ),
-    },
-  });
-}
-
-/** Hides a panel that opens by itself, so it never lands on a chat the user is typing in. */
-function holdBackAutomaticOpens() {
-  return useRightPanelStore.subscribe((state, previous) => {
-    if (state.byThreadKey === previous.byThreadKey) return;
-    for (const [threadKey, panel] of Object.entries(state.byThreadKey)) {
-      if (!panel.isOpen || previous.byThreadKey[threadKey]?.isOpen) continue;
-      const openedByUser =
-        state.userActionRevisionByThreadKey[threadKey] !==
-        previous.userActionRevisionByThreadKey[threadKey];
-      if (openedByUser) continue;
-      hidePanels((key) => key === threadKey);
-      setPanelUnseen(threadKey, true);
-    }
-  });
-}
+import {
+  enterRightPanelThread,
+  setRightPanelUnseen,
+  useRightPanelPinned,
+  useRightPanelUnseen,
+} from "./rightPanelOverChatState";
 
 /** Surfaces that hold a place worth keeping and stand still while `visible` is false. */
 export function staysMountedWhileHidden(surface: RightPanelSurface | null): boolean {
@@ -96,12 +50,15 @@ export function useRightPanelOverChat(input: RightPanelOverChatInput) {
   const { threadRef, open, workspaceElement } = input;
   const view = useOwnerWindow();
   const threadKey = threadRef ? scopedThreadKey(threadRef) : null;
-  const [pinned, setPinned] = useLocalStorage(PINNED_STORAGE_KEY, false, Schema.Boolean);
+  const [pinned, setPinned] = useRightPanelPinned();
   const over = input.offered && !pinned && threadRef !== null;
 
   const keepOpen = useStableCallback(() => {
     if (!threadRef) return;
-    useRightPanelStore.getState().show(threadRef);
+    const panels = useRightPanelStore.getState();
+    if (panels.byThreadKey[scopedThreadKey(threadRef)]?.isOpen) return;
+    // Rather than `show`: in a pop-out it also leaves a selected tab that the pop-out cannot draw.
+    panels.toggleVisibility(threadRef, view !== window);
     dockFloatingPreviewInPanel(threadRef);
   });
   const hide = useStableCallback(input.onHide);
@@ -133,34 +90,34 @@ export function useRightPanelOverChat(input: RightPanelOverChatInput) {
   );
   const glancing = useSidebarPeekPhase(peek) === "shown" && canGlance;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the panel store while unpinned
-  useEffect(() => (over ? holdBackAutomaticOpens() : undefined), [over]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a panel left open on another thread would cover that chat on the way back
-  useEffect(() => {
-    if (!over) return;
-    hidePanels((key) => {
-      const ref = parseScopedThreadKey(key);
-      return key !== threadKey && ref !== null && !isThreadPoppedOut(ref);
-    });
-  }, [over, threadKey]);
-
-  const unseen = useUnseenPanelStore(
-    (state) => threadKey !== null && state.threadKeys.has(threadKey),
+  const liesOverChat = useStableCallback(() => over);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hides the stored panel of a thread this window leaves
+  useEffect(
+    () => (threadKey === null ? undefined : enterRightPanelThread(threadKey, liesOverChat)),
+    [liesOverChat, threadKey],
   );
+
+  const unseen = useRightPanelUnseen(threadKey);
   const shown = open || glancing;
   const [openedThreadKey, setOpenedThreadKey] = useState<string | null>(null);
   if (shown && openedThreadKey !== threadKey) setOpenedThreadKey(threadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a panel on screen has been seen
   useEffect(() => {
-    if (shown && threadKey !== null) setPanelUnseen(threadKey, false);
+    if (shown && threadKey !== null) setRightPanelUnseen(threadKey, false);
   }, [shown, threadKey]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for a click on the chat while the panel covers it
   useEffect(() => {
     if (!over || !open || threadKey === null || !workspaceElement) return;
-    const readPanel = () => useRightPanelStore.getState().byThreadKey[threadKey];
-    let pressed: ReturnType<typeof readPanel>;
+    const readPanel = () => {
+      const state = useRightPanelStore.getState();
+      return {
+        panel: state.byThreadKey[threadKey],
+        // A link that must look something up first claims the panel with this alone.
+        revision: state.userActionRevisionByThreadKey[threadKey],
+      };
+    };
+    let pressed: ReturnType<typeof readPanel> | undefined;
     const connection = new AbortController();
     const options = { capture: true, signal: connection.signal };
     view.addEventListener(
@@ -179,7 +136,9 @@ export function useRightPanelOverChat(input: RightPanelOverChatInput) {
         if (!before) return;
         // After the click's own handlers: a file link or a diff in the chat changes the panel.
         view.setTimeout(() => {
-          if (before === readPanel() && !connection.signal.aborted) hide();
+          const after = readPanel();
+          const claimed = after.panel !== before.panel || after.revision !== before.revision;
+          if (!claimed && !connection.signal.aborted) hide();
         });
       },
       options,

@@ -164,7 +164,10 @@ export function createSidebarPeek({ isAtEdge, isOverSheet, onUse }: SidebarPeekO
       view.addEventListener("pointermove", onPointer, { capture: true, signal });
       view.addEventListener("pointerdown", onPointerDown, { capture: true, signal });
       // Scrolling beside the edge is not asking for the sheet.
-      view.addEventListener("wheel", cancelOpening, { capture: true, passive: true, signal });
+      const onWheel = () => {
+        if (pointer === "edge") cancelOpening();
+      };
+      view.addEventListener("wheel", onWheel, { capture: true, passive: true, signal });
       document.addEventListener("focusin", reportUse, { signal });
       // Also fires when the page moves under a still pointer.
       view.addEventListener("pointerover", onPointer, { capture: true, signal });

@@ -46,6 +46,7 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 import "~/components/ChatView";
 import appStyles from "~/index.css?inline";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
+import { startRightPanelOverChat } from "~/components/chat/rightPanelOverChatState";
 import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -1802,9 +1803,9 @@ const CHAT_POINT = { x: 420, y: 300 };
 const movePointerTo = (position: { x: number; y: number }) =>
   userEvent.hover(page.elementLocator(document.body), { position, force: true });
 
-async function openThreadWithPanel({ pinned = false } = {}) {
+async function openThreadWithPanel({ leftOpen = false } = {}) {
   await page.viewport(1400, 800);
-  localStorage.setItem("t3code:right-panel-pinned", String(pinned));
+  localStorage.setItem("t3code:right-panel-pinned", "false");
   const thread = threadWithHistory("alpha", 2);
   const other = threadWithHistory("beta", 2);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
@@ -1812,7 +1813,7 @@ async function openThreadWithPanel({ pinned = false } = {}) {
   useRightPanelStore.setState({
     byThreadKey: {
       [threadKey]: {
-        isOpen: false,
+        isOpen: leftOpen,
         activeSurfaceId: "files",
         surfaces: [{ id: "files", kind: "files" }],
       },
@@ -1825,6 +1826,7 @@ async function openThreadWithPanel({ pinned = false } = {}) {
   document.head.append(styles);
   stack.defer(() => styles.remove());
   stack.use(installFakeEnvironment([thread, other]));
+  stack.defer(startRightPanelOverChat());
   const app = stack.use(await openApp(`/${ENVIRONMENT_ID}/${thread.id}`));
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
   const toggle = page.getByRole("button", { name: /^Toggle right panel/ });
@@ -1937,6 +1939,29 @@ describe("right panel over the chat", () => {
     await expect
       .element(page.getByRole("button", { name: "Toggle right panel", exact: true }))
       .toBeVisible();
+  });
+
+  it("starts hidden when it was left open, and without marking the button", async () => {
+    await using view = await openThreadWithPanel({ leftOpen: true });
+    expect(view.isOut()).toBe(false);
+    expect(view.isStoredOpen()).toBe(false);
+    await expect
+      .element(page.getByRole("button", { name: "Toggle right panel", exact: true }))
+      .toBeVisible();
+  });
+
+  it("stays when the click on the chat claims it before opening something", async () => {
+    await using view = await openThreadWithPanel();
+    await userEvent.click(view.toggle);
+    await expectOut(view, true);
+    const claim = () => useRightPanelStore.getState().markUserAction(view.threadRef);
+    document.addEventListener("click", claim, { once: true });
+    await userEvent.click(page.elementLocator(document.body), {
+      position: CHAT_POINT,
+      force: true,
+    });
+    await movePointerTo({ x: CHAT_POINT.x, y: CHAT_POINT.y + 40 });
+    expect(view.isOut()).toBe(true);
   });
 
   it("hides when another thread opens, so it does not cover the chat on the way back", async () => {

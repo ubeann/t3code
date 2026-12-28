@@ -61,11 +61,12 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId);
   if (!sheet) {
     return (
-      // Wraps both layouts, so pinning never remounts the content.
+      // Wraps both layouts, so pinning never remounts the content. It has no z-index: a stacking
+      // context would put the resize handle and the find bar under the browser page.
       <div
         ref={overChatRef}
         className={cn(
-          overChat ? "absolute inset-y-0 right-0 z-10 shadow-lg/5" : "contents",
+          overChat ? "absolute inset-y-0 right-0 shadow-lg/5" : "contents",
           parked && "invisible",
         )}
         data-right-panel-over-chat={overChat ? "" : undefined}
