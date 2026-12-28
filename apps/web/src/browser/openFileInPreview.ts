@@ -70,6 +70,8 @@ export async function openUrlInPreview<E>(input: {
   // Read before any await: a side chat pane that unmounts meanwhile drops its host mapping.
   const threadRef = rightPanelHostRef(input.threadRef);
   const openPanel = input.openPanel ?? startPanelOpen();
+  // Claims the panel before the first wait, so the click that got here does not hide it.
+  if (!input.background) useRightPanelStore.getState().markUserAction(threadRef);
   const defaults = await resolveBrowserDefaults().catch(
     (cause: unknown) => new BrowserSettingsReadError({ cause }),
   );
@@ -143,6 +145,7 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
   }
   const hostRef = rightPanelHostRef(input.threadRef);
   const openPanel = startPanelOpen();
+  useRightPanelStore.getState().markUserAction(hostRef);
   const insideWorkspace =
     mediaFileReference(input.filePath, input.workspaceRoot).relativePath !== undefined;
   const assetResult = await input.createAssetUrl({

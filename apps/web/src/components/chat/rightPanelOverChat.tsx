@@ -6,7 +6,12 @@ import { useEffect, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import { type RightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import {
+  type RightPanelSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+  withoutConversationSurfaces,
+} from "~/rightPanelStore";
 import { dockFloatingPreviewInPanel } from "../preview/agentOpenedPreviews";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { createSidebarPeek, useSidebarPeekPhase } from "../ui/sidebarPeek";
@@ -30,6 +35,29 @@ export function staysMountedWhileHidden(surface: RightPanelSurface | null): bool
     default:
       return false;
   }
+}
+
+function createRightPanelPeek(onUse: () => void) {
+  let sheet: HTMLElement | null = null;
+  const peek = createSidebarPeek({
+    isAtEdge: ({ clientX, view }) =>
+      view !== null &&
+      clientX >= view.innerWidth - 1 &&
+      view.document.querySelector("[data-window-fullscreen]") !== null,
+    isOverSheet: (target) => {
+      const page = target.closest("[data-electron-browser-host] [data-preview-viewport]");
+      if (!page || !sheet) return false;
+      return page.getBoundingClientRect().left >= sheet.getBoundingClientRect().left;
+    },
+    onUse,
+  });
+  return {
+    ...peek,
+    sheetRef(node: HTMLElement | null) {
+      sheet = node;
+      peek.sheetRef(node);
+    },
+  };
 }
 
 interface RightPanelOverChatInput {
@@ -56,31 +84,20 @@ export function useRightPanelOverChat(input: RightPanelOverChatInput) {
   const keepOpen = useStableCallback(() => {
     if (!threadRef) return;
     const panels = useRightPanelStore.getState();
-    if (panels.byThreadKey[scopedThreadKey(threadRef)]?.isOpen) return;
+    const inPopout = view !== window;
+    const panel = selectThreadRightPanelState(panels.byThreadKey, threadRef);
+    if ((inPopout ? withoutConversationSurfaces(panel) : panel).isOpen) return;
     // Rather than `show`: in a pop-out it also leaves a selected tab that the pop-out cannot draw.
-    panels.toggleVisibility(threadRef, view !== window);
+    panels.toggleVisibility(threadRef, inPopout);
     dockFloatingPreviewInPanel(threadRef);
   });
   const hide = useStableCallback(input.onHide);
-  const [sheet] = useState<{ current: HTMLElement | null }>({ current: null });
-  const [peek] = useState(() =>
-    createSidebarPeek({
-      isAtEdge: ({ clientX, view: eventView }) =>
-        eventView !== null &&
-        clientX >= eventView.innerWidth - 1 &&
-        eventView.document.querySelector("[data-window-fullscreen]") !== null,
-      isOverSheet: (target) => {
-        const page = target.closest("[data-electron-browser-host] [data-preview-viewport]");
-        if (!page || !sheet.current) return false;
-        return page.getBoundingClientRect().left >= sheet.current.getBoundingClientRect().left;
-      },
-      onUse: keepOpen,
-    }),
-  );
-  const [sheetRef] = useState(() => (node: HTMLElement | null) => {
-    sheet.current = node;
-    peek.sheetRef(node);
-  });
+  // One per thread, or a glance would carry over to the next thread and count its panel as seen.
+  const [glance, setGlance] = useState(() => ({ threadKey, peek: createRightPanelPeek(keepOpen) }));
+  if (glance.threadKey !== threadKey) {
+    setGlance({ threadKey, peek: createRightPanelPeek(keepOpen) });
+  }
+  const { peek } = glance;
 
   const canGlance = over && !open && input.available;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to the window's pointer, focus, Escape and blur while the panel is hidden
@@ -90,11 +107,10 @@ export function useRightPanelOverChat(input: RightPanelOverChatInput) {
   );
   const glancing = useSidebarPeekPhase(peek) === "shown" && canGlance;
 
-  const liesOverChat = useStableCallback(() => over);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hides the stored panel of a thread this window leaves
   useEffect(
-    () => (threadKey === null ? undefined : enterRightPanelThread(threadKey, liesOverChat)),
-    [liesOverChat, threadKey],
+    () => (threadKey === null ? undefined : enterRightPanelThread(threadKey, over)),
+    [over, threadKey],
   );
 
   const unseen = useRightPanelUnseen(threadKey);
@@ -159,7 +175,7 @@ export function useRightPanelOverChat(input: RightPanelOverChatInput) {
       if (!pinned) keepOpen();
       setPinned(!pinned);
     },
-    sheetRef,
+    sheetRef: peek.sheetRef,
     toggleRef: peek.triggerRef,
   };
 }

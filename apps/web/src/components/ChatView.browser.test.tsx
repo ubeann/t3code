@@ -1964,6 +1964,53 @@ describe("right panel over the chat", () => {
     expect(view.isOut()).toBe(true);
   });
 
+  it("leaves a thread's details open when its panel opens by itself", async () => {
+    await using view = await openThreadWithPanel();
+    const otherRef = scopeThreadRef(ENVIRONMENT_ID, view.other.id);
+    const panels = useRightPanelStore.getState();
+    await act(() => {
+      panels.open(otherRef, "files");
+      panels.close(otherRef);
+      panels.setThreadPanelOpen(otherRef, "popover", true);
+      panels.revealSurface(otherRef, "files");
+    });
+    const { byThreadKey, threadPanelVisibilityByThreadKey } = useRightPanelStore.getState();
+    const otherKey = scopedThreadKey(otherRef);
+    expect(byThreadKey[otherKey]?.isOpen).toBe(false);
+    expect(threadPanelVisibilityByThreadKey[otherKey]?.popoverOpen).toBe(true);
+  });
+
+  it("does not carry a glance over to the next thread", async () => {
+    await using view = await openThreadWithPanel();
+    const otherRef = scopeThreadRef(ENVIRONMENT_ID, view.other.id);
+    await act(() => {
+      const panels = useRightPanelStore.getState();
+      panels.open(otherRef, "files");
+      panels.close(otherRef);
+      panels.revealSurface(otherRef, "files");
+    });
+    await userEvent.hover(view.toggle);
+    await expectOut(view, true);
+    await act(() => view.app.router.navigate({ href: `/${ENVIRONMENT_ID}/${view.other.id}` }));
+    await expect
+      .element(page.getByRole("button", { name: "Toggle right panel, with something new in it" }))
+      .toBeVisible();
+    expect(view.isOut()).toBe(false);
+  });
+
+  it("hides on the way to a thread whose panel is maximized", async () => {
+    await using view = await openThreadWithPanel();
+    const otherRef = scopeThreadRef(ENVIRONMENT_ID, view.other.id);
+    await userEvent.click(view.toggle);
+    await expectOut(view, true);
+    await act(() => {
+      useRightPanelStore.getState().open(otherRef, "files");
+      useRightPanelStore.getState().setMaximized(otherRef, true);
+    });
+    await act(() => view.app.router.navigate({ href: `/${ENVIRONMENT_ID}/${view.other.id}` }));
+    await vi.waitFor(() => expect(view.isStoredOpen()).toBe(false));
+  });
+
   it("hides when another thread opens, so it does not cover the chat on the way back", async () => {
     await using view = await openThreadWithPanel();
     await userEvent.click(view.toggle);

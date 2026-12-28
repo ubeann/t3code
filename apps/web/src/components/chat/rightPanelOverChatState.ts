@@ -3,8 +3,9 @@ import * as Schema from "effect/Schema";
 import { create } from "zustand";
 
 import { getLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
-import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "~/rightPanelLayout";
+import { readRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
 import { ISSUES_PANEL_REF, PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "~/rightPanelStore";
+import { threadPopoutWindow } from "~/threadPopoutStore";
 
 const PINNED_STORAGE_KEY = "t3code:right-panel-pinned";
 
@@ -36,17 +37,19 @@ export function setRightPanelUnseen(threadKey: string, unseen: boolean) {
 }
 
 const PAGE_PANEL_KEYS = new Set([PULL_REQUESTS_PANEL_REF, ISSUES_PANEL_REF].map(scopedThreadKey));
-const isThreadPanel = (key: string) =>
-  !PAGE_PANEL_KEYS.has(key) && parseScopedThreadKey(key) !== null;
 
-/** Hides thread panels without counting as a user's choice. Maximized ones cover no chat. */
-function hideThreadPanels(threadKeys: ReadonlyArray<string>) {
+/** Whether a thread's panel lies over its chat in the window that shows the thread. */
+function liesOverChat(threadKey: string): boolean {
+  const ref = PAGE_PANEL_KEYS.has(threadKey) ? null : parseScopedThreadKey(threadKey);
+  return ref !== null && !readRightPanelSheetLayout(threadPopoutWindow(ref) ?? window);
+}
+
+/** Hides panels without counting as a user's choice. Maximized ones cover no chat. */
+function hidePanels(threadKeys: ReadonlyArray<string>) {
   const { byThreadKey } = useRightPanelStore.getState();
   const hidden = threadKeys.flatMap((key) => {
     const panel = byThreadKey[key];
-    return panel?.isOpen && !panel.maximized && isThreadPanel(key)
-      ? [[key, { ...panel, isOpen: false }] as const]
-      : [];
+    return panel?.isOpen && !panel.maximized ? [[key, { ...panel, isOpen: false }] as const] : [];
   });
   if (hidden.length === 0) return;
   useRightPanelStore.setState({ byThreadKey: { ...byThreadKey, ...Object.fromEntries(hidden) } });
@@ -58,16 +61,16 @@ const pendingHides = new Map<string, ReturnType<typeof setTimeout>>();
  * Tracks a window showing a thread. Its panel hides once the thread is left, or it would cover
  * that chat on the way back. A remount in the same commit is not leaving.
  */
-export function enterRightPanelThread(threadKey: string, liesOverChat: () => boolean): () => void {
+export function enterRightPanelThread(threadKey: string, over: boolean): () => void {
   clearTimeout(pendingHides.get(threadKey));
   pendingHides.delete(threadKey);
   return () => {
-    if (!liesOverChat()) return;
+    if (!over) return;
     pendingHides.set(
       threadKey,
       setTimeout(() => {
         pendingHides.delete(threadKey);
-        hideThreadPanels([threadKey]);
+        hidePanels([threadKey]);
       }),
     );
   };
@@ -78,9 +81,9 @@ export function enterRightPanelThread(threadKey: string, liesOverChat: () => boo
  * closed, and ones an agent opens, in any thread and on any page.
  */
 export function startRightPanelOverChat(): () => void {
-  const liesOverChats = () =>
-    !readPinned() && !window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches;
-  if (liesOverChats()) hideThreadPanels(Object.keys(useRightPanelStore.getState().byThreadKey));
+  if (!readPinned()) {
+    hidePanels(Object.keys(useRightPanelStore.getState().byThreadKey).filter(liesOverChat));
+  }
   return useRightPanelStore.subscribe((state, previous) => {
     if (state.byThreadKey === previous.byThreadKey) return;
     const openedByItself = Object.keys(state.byThreadKey).filter(
@@ -89,10 +92,14 @@ export function startRightPanelOverChat(): () => void {
         !state.byThreadKey[key].maximized &&
         !previous.byThreadKey[key]?.isOpen &&
         state.userActionRevisionByThreadKey[key] === previous.userActionRevisionByThreadKey[key] &&
-        isThreadPanel(key),
+        liesOverChat(key),
     );
-    if (openedByItself.length === 0 || !liesOverChats()) return;
-    hideThreadPanels(openedByItself);
+    if (openedByItself.length === 0 || readPinned()) return;
+    hidePanels(openedByItself);
+    // Opening the panel closed the thread details, which nothing now covers.
+    useRightPanelStore.setState({
+      threadPanelVisibilityByThreadKey: previous.threadPanelVisibilityByThreadKey,
+    });
     for (const key of openedByItself) setRightPanelUnseen(key, true);
   });
 }
