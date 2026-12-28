@@ -259,6 +259,9 @@ export function createWorkspaceFocusController(doc: Document) {
     // of claiming focus on the tab strip before the useful controls mount.
     if (content?.length === 0) return false;
     if (!selector && content?.some((node) => node.contains(doc.activeElement))) return true;
+    // A desktop browser page is hosted outside the panel that shows it.
+    const page = doc.activeElement?.closest<HTMLElement>("[data-electron-browser-host] webview");
+    if (!selector && name === "panel" && page && isWorkspaceElementVisible(page)) return true;
     if (selector) {
       const target = area.querySelector<HTMLElement>(selector);
       if (!target || !isWorkspaceElementVisible(target)) return false;

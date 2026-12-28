@@ -1895,6 +1895,25 @@ describe("right panel over the chat", () => {
     expect(view.isStoredOpen()).toBe(false);
   });
 
+  it("keeps a glance when a press inside first takes the window's focus", async () => {
+    await using view = await openThreadWithPanel();
+    await userEvent.hover(view.toggle);
+    await expectOut(view, true);
+    await userEvent.hover(page.elementLocator(view.panel()!));
+    window.dispatchEvent(new Event("blur"));
+    view.panel()!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    expect(view.isStoredOpen()).toBe(true);
+
+    await userEvent.click(view.toggle);
+    await expectOut(view, false);
+    await movePointerTo(CHAT_POINT);
+    await userEvent.hover(view.toggle);
+    await expectOut(view, true);
+    await userEvent.hover(page.elementLocator(view.panel()!));
+    window.dispatchEvent(new Event("blur"));
+    await expectOut(view, false);
+  });
+
   it("keeps a glance when its button is clicked and hides on the next click", async () => {
     await using view = await openThreadWithPanel();
     await userEvent.hover(view.toggle);
