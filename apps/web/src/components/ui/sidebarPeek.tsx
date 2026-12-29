@@ -159,8 +159,6 @@ export function createSidebarPeek({ isAtEdge, isOverSheet, onUse }: SidebarPeekO
       const onBlur = () => {
         cancelOpening();
         if (phase !== "shown") return;
-        // A native context menu takes the window's focus and hides the pointer from the page.
-        if (raisedContextMenu()) return movePointer("elsewhere", false);
         if (raisedPopup()) closeOpenPopups();
         // A press on a browser page blurs the window first, and only then reaches this document.
         if (isOverSheet && pointer === "sheet") return after(HIDE_AFTER_MS, hide);

@@ -31,7 +31,6 @@ import {
 import {
   type KeyboardEvent,
   type ReactNode,
-  type RefObject,
   type SyntheticEvent,
   useId,
   useImperativeHandle,
@@ -146,7 +145,6 @@ export function ModelFirstPicker(
     runtimeMode: RuntimeMode;
     runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
     onRuntimeModeChange: (mode: RuntimeMode) => void;
-    showSettingsRef: RefObject<(() => void) | null>;
   },
 ) {
   const {

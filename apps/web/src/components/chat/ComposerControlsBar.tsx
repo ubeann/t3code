@@ -220,10 +220,9 @@ export function ComposerControlsBar(props: {
       triggerShortcuts={
         pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
       }
-      renderContent={(content, showSettingsRef) => (
+      renderContent={(content) => (
         <ModelFirstPicker
           {...content}
-          showSettingsRef={showSettingsRef}
           traits={traitsInput}
           runtimeMode={compatibleRuntimeMode}
           runtimeModeOptions={compatibleRuntimeModeOptions}

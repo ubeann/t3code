@@ -14,7 +14,7 @@ import { readBrowserClientSettings, writeBrowserClientSettings } from "./clientP
 let cachedApi: LocalApi | undefined;
 let openContextMenuPosition: { readonly x: number; readonly y: number } | undefined;
 
-/** Where the open context menu was raised, native menus included. */
+/** Where the open context menu was raised. */
 export const readOpenContextMenuPosition = () => openContextMenuPosition;
 
 async function trackContextMenu<T>(position: typeof openContextMenuPosition, menu: Promise<T>) {
@@ -79,10 +79,6 @@ export function createLocalApi(): LocalApi {
         options?: { minWidth: number },
       ): Promise<T | null> => {
         const m = await getMessages();
-        if (window.desktopBridge && window.desktopBridge.getClientPlatform() !== "darwin") {
-          const menu = window.desktopBridge.showContextMenu(items, position, source);
-          return trackContextMenu(position, menu as Promise<T | null>);
-        }
         const menu = showContextMenuFallback(items, position, source, m, options?.minWidth);
         return trackContextMenu(position, menu);
       },

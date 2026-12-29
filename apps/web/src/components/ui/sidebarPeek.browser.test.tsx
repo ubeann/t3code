@@ -242,29 +242,6 @@ describe("sidebar peek", () => {
       },
     },
     {
-      hold: "a native context menu, which blurs the window",
-      start: async () => {
-        await pointAt(SHEET);
-        const native = Promise.withResolvers<null>();
-        const opened = Promise.withResolvers<void>();
-        const bridge = stubGlobal("desktopBridge", {
-          getClientPlatform: () => "linux",
-          showContextMenu: () => {
-            opened.resolve();
-            return native.promise;
-          },
-        });
-        const menu = showContextMenu();
-        await opened.promise;
-        window.dispatchEvent(new Event("blur"));
-        return async () => {
-          native.resolve(null);
-          await menu;
-          bridge[Symbol.dispose]();
-        };
-      },
-    },
-    {
       hold: "a focused text field",
       start: async () => {
         await userEvent.click(page.getByRole("combobox", { name: "Search threads" }));

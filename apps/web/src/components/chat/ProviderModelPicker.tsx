@@ -9,7 +9,6 @@ import {
   memo,
   type ReactElement,
   type ReactNode,
-  type RefObject,
   useContext,
   useEffect,
   useEffectEvent,
@@ -124,7 +123,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   popupAlign?: "start" | "end";
   triggerClassName?: string;
   triggerLabel?: string;
-  triggerAriaLabel?: string;
+  /** The setting this model is for; screen readers hear it before the model. */
+  settingLabel?: string;
   onOpenChange?: (open: boolean) => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   /** Shows a + under the provider rail; the picker closes before this runs. */
@@ -144,11 +144,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   effortColumn?: ReactNode;
   footer?: ReactNode;
   /** Draws the whole popup instead of the list, its column and the footer. It stays open likewise. */
-  renderContent?: (
-    content: ModelPickerContentProps,
-    /** Set by the content to bring the chosen model's settings on screen before they take focus. */
-    showSettings: RefObject<(() => void) | null>,
-  ) => ReactNode;
+  renderContent?: (content: ModelPickerContentProps) => ReactNode;
 }) {
   const composerFloatingLayerProps = useComposerMenuProps();
   const [uncontrolledIsMenuOpen, setUncontrolledIsMenuOpen] = useState(false);
@@ -237,10 +233,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     row?.scrollIntoView({ block: "nearest" });
     return row != null;
   };
-  const showSettings = useRef<(() => void) | null>(null);
+  const showSettingsRef = useRef<(() => void) | null>(null);
   const openTarget = (target: "effort" | "permissions") => {
     if (target === "effort") {
-      showSettings.current?.();
+      showSettingsRef.current?.();
       focusEffort("any");
       return;
     }
@@ -310,11 +306,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const allModelNames = selectedEntries
     ? selectedEntries.map((selection) => selection.fullLabel).join(", ") || gt`Choose models`
     : undefined;
-  const triggerTooltipContent = [
-    props.triggerLabel ?? allModelNames ?? triggerLabel,
-    props.triggerDetail,
-    shortcutLabel,
-  ]
+  const chosenLabel = props.triggerLabel ?? allModelNames ?? triggerLabel;
+  const triggerTooltipContent = [chosenLabel, props.triggerDetail, shortcutLabel]
     .filter(Boolean)
     .join(" · ");
 
@@ -331,6 +324,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const picker: ReactElement<ModelPickerContentProps> = (
     <ModelPickerContent
       searchInputRef={searchInputRef}
+      showSettingsRef={showSettingsRef}
       environmentId={props.environmentId}
       workspaceCwd={props.workspaceCwd ?? null}
       activeInstanceId={activeInstanceId}
@@ -398,7 +392,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           <ComposerControl
             ref={triggerRef}
             aria-label={[
-              props.triggerAriaLabel ?? props.triggerLabel ?? allModelNames ?? triggerLabel,
+              props.settingLabel
+                ? gt`${{ label: props.settingLabel }}: ${{ value: chosenLabel }}`
+                : chosenLabel,
               props.triggerDetail,
             ]
               .filter(Boolean)
@@ -518,7 +514,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         touchBackdrop
       >
         {props.renderContent ? (
-          props.renderContent(picker.props, showSettings)
+          props.renderContent(picker.props)
         ) : props.effortColumn ? (
           <DockedPickerContext value={{ modelLabel: triggerTitle }}>
             <div className="flex max-h-(--available-height) max-w-(--available-width) flex-col">

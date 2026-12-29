@@ -53,7 +53,7 @@ async function openPicker(
     </RegistryContext>
   );
   const screen = await render(harness(props));
-  await page.getByRole("button", { name: "Choose model" }).click();
+  await page.getByRole("button", { name: /^Choose model/ }).click();
   await expect.element(search).toHaveFocus();
   return {
     update: (next: HarnessProps) => screen.rerender(harness({ ...props, ...next })),

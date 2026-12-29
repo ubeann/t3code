@@ -219,7 +219,7 @@ export function PickerHarness({
         modelOptionsByInstance={
           new Map(providers.map(({ instanceId, models }) => [instanceId, models]))
         }
-        triggerAriaLabel="Choose model"
+        settingLabel="Choose model"
         isComposerOwned
         onOpenProviderSetup={() => {}}
         onAddProvider={() => {}}
@@ -248,11 +248,10 @@ export function PickerHarness({
           setSelection({ instanceId, model: slug });
           onPick?.({ instanceId, model: slug });
         }}
-        renderContent={(content, showSettingsRef) => (
+        renderContent={(content) => (
           <ModelFirstPicker
             {...content}
             {...(listFooter ? { listFooter } : {})}
-            showSettingsRef={showSettingsRef}
             traits={{
               provider: provider.driver,
               instanceId: selection.instanceId,
