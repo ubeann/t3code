@@ -147,6 +147,8 @@ export interface RightPanelTabsProps {
   layoutControls?: ReactNode;
   /** Sits at the end of the tab bar, beside the window's panel controls. */
   pinControl?: ReactNode;
+  /** Slides over the chat at its full width, instead of taking width beside it. */
+  overChat?: boolean;
   selectionScope?: string | null;
   surfaces: readonly RightPanelSurface[];
   environmentId: EnvironmentId | null;
@@ -1732,6 +1734,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       mode={props.mode}
       {...(props.maximized !== undefined ? { maximized: props.maximized } : {})}
       {...(props.open !== undefined ? { open: props.open } : {})}
+      keepsWidth={props.overChat ?? false}
       {...(props.restoreFocusOnUnmount
         ? { restoreFocusOnUnmount: props.restoreFocusOnUnmount }
         : {})}

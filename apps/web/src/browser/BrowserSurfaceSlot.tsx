@@ -1,5 +1,13 @@
 import { T } from "gt-react";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  type CSSProperties,
+  type ReactNode,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 
 import { Button } from "../components/ui/button";
@@ -10,10 +18,17 @@ import { useReturnToMainWindow } from "../threadPopoutActions";
 import { connectBrowserSurfaceFocus } from "./browserSurfaceFocus";
 import {
   acquireBrowserSurface,
+  browserSurfaceAnchorName,
   browserSurfaceElementId,
   useBrowserSurfaceStore,
 } from "./browserSurfaceStore";
 import { observeResize } from "../lib/observeResize";
+
+/**
+ * How the panel around a slot holds it. One that slides moves the slot without resizing it, so the
+ * page's layer follows by anchor. While it leaves, the page stays drawn but takes no input.
+ */
+export const BrowserSurfacePlaceContext = createContext<"still" | "sliding" | "leaving">("still");
 
 interface BrowserSurfaceSlotProps {
   readonly tabId: string;
@@ -61,7 +76,6 @@ function BrowserInMainWindow({ className }: { readonly className?: string | unde
 function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
   const {
     tabId,
-    visible,
     cornerRadius = 0,
     zIndex = 30,
     layoutVersion,
@@ -69,6 +83,11 @@ function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
     fitSourceContent = false,
     children,
   } = props;
+  const place = useContext(BrowserSurfacePlaceContext);
+  const leaving = place === "leaving";
+  const [visibleBeforeLeaving, setVisibleBeforeLeaving] = useState(props.visible);
+  if (!leaving && visibleBeforeLeaving !== props.visible) setVisibleBeforeLeaving(props.visible);
+  const visible = leaving ? visibleBeforeLeaving : props.visible;
   const presentationRef = useRef({ visible, cornerRadius, zIndex });
   const updateRef = useRef<(() => void) | null>(null);
   const [lifted, setLifted] = useState<{ zIndex: number; container: Element } | null>(null);
@@ -130,11 +149,18 @@ function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
     window.addEventListener("scroll", update, true);
     // A sheet slides in with a transform, which moves the slot without resizing anything.
     sheet?.addEventListener("transitionend", update);
+    // So does a panel over the chat. The anchor covers the way, and this the place it stops at.
+    const slider = element.closest("[data-right-panel-over-chat]");
+    const updateAfterSlide = (event: Event) => {
+      if (event.target === slider) update();
+    };
+    slider?.addEventListener("transitionend", updateAfterSlide);
     const disconnectFocus = connectBrowserSurfaceFocus(element, tabId);
     return () => {
       stopObserving();
       disconnectFocus();
       sheet?.removeEventListener("transitionend", update);
+      slider?.removeEventListener("transitionend", updateAfterSlide);
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
       if (updateRef.current === update) updateRef.current = null;
@@ -144,21 +170,42 @@ function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes visibility, radius and stacking to the desktop browser surface after layout
   useLayoutEffect(() => {
-    presentationRef.current = { visible, cornerRadius, zIndex };
+    // A page with no layer yet has nothing drawn to keep, and must not appear on the way out.
+    const hasLayer = !leaving || document.getElementById(browserSurfaceElementId(tabId)) !== null;
+    presentationRef.current = { visible: visible && hasLayer, cornerRadius, zIndex };
     updateRef.current?.();
   }, [
     cornerRadius,
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A layoutVersion bump means the slot moved without resizing, so it re-presents at the new position.
     layoutVersion,
+    leaving,
+    // Docking a panel over the chat moves the slot without resizing it.
+    place,
+    tabId,
     visible,
     zIndex,
   ]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sets inert on the page's own layer, which lives outside this tree
+  useLayoutEffect(() => {
+    if (!leaving) return;
+    const page = document.getElementById(browserSurfaceElementId(tabId));
+    page?.toggleAttribute("inert", true);
+    return () => {
+      page?.toggleAttribute("inert", false);
+    };
+  }, [leaving, tabId]);
 
   return (
     <>
       <div
         ref={attachSurface}
         className={className}
+        style={
+          visible && place !== "still"
+            ? ({ anchorName: browserSurfaceAnchorName(tabId) } as CSSProperties)
+            : undefined
+        }
         data-browser-surface-slot={tabId}
         data-browser-surface-visible={visible ? "" : undefined}
         // A modal sheet aria-hides the webview's fixed layer, so the slot adopts it in the

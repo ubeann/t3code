@@ -8,8 +8,16 @@ import { readOpenContextMenuPosition } from "~/localApi";
 const OPEN_AFTER_MS = 100;
 const OPEN_FROM_EDGE_AFTER_MS = 300;
 const HIDE_AFTER_MS = 250;
-/** The 200 ms slide in `useSidebarPeek`, plus a few slow frames. */
-const SLIDE_OUT_MS = 250;
+/** The 200 ms of `PEEK_SHEET`, plus a few slow frames. */
+export const PEEK_SLIDE_OUT_MS = 250;
+
+/**
+ * How a sheet moves and looks on either side. The panel animation setting is for docked panels.
+ * The background is for themes whose panels are see-through: the page must not show under a sheet.
+ */
+export const PEEK_SHEET =
+  "bg-sidebar duration-(--panel-animation-duration) ease-out [--panel-animation-duration:200ms] motion-reduce:[--panel-animation-duration:0ms]";
+export const PEEK_SHEET_SHADOW = "shadow-lg/5";
 
 const OPEN_POPUP_TRIGGER = '[aria-haspopup][aria-expanded="true"]';
 const PRESSED_OR_TYPING = ":active, :is(input, textarea, [contenteditable]):focus";
@@ -99,7 +107,7 @@ export function createSidebarPeek({ isAtEdge, isOverSheet, onUse }: SidebarPeekO
       const { document } = view;
       const hide = () => {
         moveFocusOut();
-        close(SLIDE_OUT_MS);
+        close(PEEK_SLIDE_OUT_MS);
       };
       // A hold must be gone for a whole wait: a menu's action may still be moving focus to a field.
       const hideOnceFree = (wasFree: boolean) =>
@@ -220,9 +228,8 @@ export function useSidebarPeek(
       : undefined,
     // z-50 covers the floating preview (49). The toggle and dialogs share it but come later in the page.
     containerClassName: cn(
-      (phase === "shown" || phase === "closing") &&
-        "z-50 bg-sidebar transition-[left] duration-(--panel-animation-duration) ease-out [--panel-animation-duration:200ms] motion-reduce:[--panel-animation-duration:0ms]",
-      shown && "left-0! shadow-lg/5",
+      (phase === "shown" || phase === "closing") && ["z-50 transition-[left]", PEEK_SHEET],
+      shown && ["left-0!", PEEK_SHEET_SHADOW],
     ),
   };
 }

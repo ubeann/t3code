@@ -37,6 +37,7 @@ export interface PanelLayoutControlsProps {
   rightPanelOpen: boolean;
   rightPanelShortcutLabel: string | null;
   rightPanelUnavailableLabel?: string;
+  rightPanelGlancing?: boolean;
   /** Something opened in the hidden panel that the user has not seen. */
   rightPanelUnseen?: boolean;
   rightPanelToggleRef?: (node: HTMLElement | null) => (() => void) | undefined;
@@ -60,6 +61,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   rightPanelOpen,
   rightPanelShortcutLabel,
   rightPanelUnavailableLabel,
+  rightPanelGlancing = false,
   rightPanelUnseen = false,
   rightPanelToggleRef,
   onToggleTerminal,
@@ -142,6 +144,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
                 : gt`Toggle right panel`
               : (rightPanelUnavailableLabel ?? gt`Right panel is unavailable`)
           }
+          disabled={rightPanelGlancing}
           side="bottom"
         >
           <Toggle
@@ -261,7 +264,8 @@ export function WorkspaceTitlebarControls(props: {
     const toggle = controlsRef.current?.querySelector("[data-thread-panel-toggle]");
     const panel = toggle?.ownerDocument.querySelector("[data-preview-panel-mode='inline']");
     const timing = panel?.getAnimations()[0]?.effect?.getTiming();
-    if (!toggle || !panel || !timing || panel.closest("[data-right-panel-over-chat]")) return;
+    if (!toggle || !panel || !timing || panel.closest('[data-right-panel-over-chat="true"]'))
+      return;
     // The header's toggle was just removed, so slide this one in from where it sat.
     const headerRight = panel.getBoundingClientRect().left - THREAD_PANEL_HEADER_INSET_PX;
     const offset = headerRight - toggle.getBoundingClientRect().right;

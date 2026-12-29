@@ -60,6 +60,10 @@ export interface BrowserSurfaceLease {
 export const browserSurfaceElementId = (tabId: string): string =>
   `browser-surface-${encodeURIComponent(tabId)}`;
 
+/** Names a slot that its tab's webview layer follows while the slot moves without resizing. */
+export const browserSurfaceAnchorName = (tabId: string): string =>
+  `--${CSS.escape(browserSurfaceElementId(tabId))}`;
+
 export function resolveBrowserSurfacePanelRect(
   byTabId: Readonly<Record<string, BrowserSurfacePresentation>>,
   tabId: string,

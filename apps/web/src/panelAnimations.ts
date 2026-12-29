@@ -35,11 +35,16 @@ export function usePanelNavigationSuppression(navigationKey: string, animated: b
 export function usePanelAnimationSettings(): {
   active: boolean;
   durationMs: PanelAnimationDurationMs;
+  prefersReducedMotion: boolean;
 } {
   const durationMs = useClientSettings((settings) => settings.panelAnimationDurationMs);
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const suppressed = useContext(PanelAnimationSuppressionContext);
-  return { active: durationMs > 0 && !prefersReducedMotion && !suppressed, durationMs };
+  return {
+    active: durationMs > 0 && !prefersReducedMotion && !suppressed,
+    durationMs,
+    prefersReducedMotion,
+  };
 }
 
 export function usePanelPresence<T>(

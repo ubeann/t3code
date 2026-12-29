@@ -1,5 +1,8 @@
+import "~/index.css";
+
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ReactNode } from "react";
 import type { DesktopPreviewBridge } from "@t3tools/contracts/ipc";
 import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
@@ -54,6 +57,7 @@ import {
 } from "~/hooks/useSettings";
 import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "~/previewStateStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { BrowserSurfacePlaceContext, BrowserSurfaceSlot } from "./BrowserSurfaceSlot";
 import { ElectronBrowserHost } from "./ElectronBrowserHost";
 
 const threadRef = scopeThreadRef(
@@ -92,13 +96,13 @@ function setup(): Disposable {
 
 async function renderHost() {
   await using stack = new AsyncDisposableStack();
-  const screen = stack.use(
-    await render(
-      <AppAtomRegistryProvider>
-        <ElectronBrowserHost />
-      </AppAtomRegistryProvider>,
-    ),
+  const app = (panel: ReactNode) => (
+    <AppAtomRegistryProvider>
+      {panel}
+      <ElectronBrowserHost />
+    </AppAtomRegistryProvider>
   );
+  const screen = stack.use(await render(app(null)));
   // Unmounting releases each tab on a close timer; run it now so it never fires in a later test.
   stack.defer(async () => {
     using _timers = fakeTimers();
@@ -107,7 +111,11 @@ async function renderHost() {
   });
   await act(() => ensureClientSettingsHydrated());
   const environment = stack.move();
-  return { container: screen.container, [Symbol.asyncDispose]: () => environment.disposeAsync() };
+  return {
+    container: screen.container,
+    showPanel: (panel: ReactNode) => screen.rerender(app(panel)),
+    [Symbol.asyncDispose]: () => environment.disposeAsync(),
+  };
 }
 
 describe("ElectronBrowserHost", () => {
@@ -156,5 +164,52 @@ describe("ElectronBrowserHost", () => {
     const after = webviews();
     expect(after).toHaveLength(2);
     expect(after.every((node, index) => node.isSameNode(before[index]!))).toBe(true);
+  });
+
+  it("keeps a page on its sliding panel until that has left, and out of reach on the way", async () => {
+    using _state = setup();
+    reconcilePreviewServerSessions(threadRef, {
+      sessions: [snapshot("tab_7", "2026-01-01T00:00:01.000Z")],
+      serverEpoch: "server-a",
+      revision: 1,
+    });
+    await using screen = await renderHost();
+    const page = screen.container.querySelector<HTMLElement>("[data-preview-viewport]")!;
+    const tabId = page.dataset.previewViewport!;
+    const show = (place: "still" | "sliding" | "leaving", visible: boolean) =>
+      screen.showPanel(
+        <div data-test-panel className="fixed top-0 right-0">
+          <BrowserSurfacePlaceContext value={place}>
+            <BrowserSurfaceSlot tabId={tabId} visible={visible} className="h-40 w-40" />
+          </BrowserSurfacePlaceContext>
+        </div>,
+      );
+    const offset = () => {
+      const slot = screen.container.querySelector("[data-browser-surface-slot]")!;
+      return page.getBoundingClientRect().x - slot.getBoundingClientRect().x;
+    };
+    // As a slide does, without resizing the slot or telling anyone.
+    const slideTo = (right: number) => {
+      screen.container.querySelector<HTMLElement>("[data-test-panel]")!.style.right = `${right}px`;
+    };
+
+    await show("sliding", true);
+    slideTo(-40);
+    expect(offset()).toBe(0);
+
+    await show("leaving", false);
+    slideTo(-80);
+    expect(offset()).toBe(0);
+    expect(page.inert).toBe(true);
+
+    await show("sliding", false);
+    expect(getComputedStyle(page).zIndex).toBe("-1");
+    expect(page.inert).toBe(false);
+
+    // Docked mid-slide, the page is measured again where the panel now stands.
+    await show("sliding", true);
+    slideTo(0);
+    await show("still", true);
+    expect(offset()).toBe(0);
   });
 });

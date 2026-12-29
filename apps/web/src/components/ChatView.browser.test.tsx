@@ -1844,7 +1844,9 @@ async function openThreadWithPanel({ leftOpen = false } = {}) {
     chatWidth: () => chat().getBoundingClientRect().width,
     isOut: () => {
       const element = panel();
-      return element !== null && !element.inert && element.getBoundingClientRect().width > 300;
+      if (element === null || element.inert) return false;
+      const { width, right } = element.getBoundingClientRect();
+      return width > 300 && Math.round(right) <= window.innerWidth;
     },
     isStoredOpen: () => useRightPanelStore.getState().byThreadKey[threadKey]?.isOpen === true,
     [Symbol.asyncDispose]: () => disposables.disposeAsync(),
@@ -1871,8 +1873,36 @@ describe("right panel over the chat", () => {
     const content = view.panel()!;
     await movePointerTo(CHAT_POINT);
     await expectOut(view, false);
-    // Hidden, not unmounted.
+    // Hidden, not unmounted, also once it has slid out.
+    await vi.waitFor(() => expect(getComputedStyle(content).visibility).toBe("hidden"));
     expect(view.panel()).toBe(content);
+    await userEvent.hover(view.toggle);
+    await expectOut(view, true);
+    expect(view.panel()).toBe(content);
+  });
+
+  it("slides at its full width with the left sheet's timing, whatever the panel setting", async () => {
+    await using view = await openThreadWithPanel();
+    const sheet = () => view.panel()!.closest<HTMLElement>('[data-right-panel-over-chat="true"]')!;
+    const slide = () =>
+      sheet()
+        .getAnimations()
+        .find((running) => running instanceof CSSTransition);
+    const widths = new Set<number>();
+    const observer = new ResizeObserver(([entry]) => widths.add(entry!.contentRect.width));
+    await userEvent.hover(view.toggle);
+    await vi.waitFor(() => expect(slide()?.effect?.getTiming().duration).toBe(200));
+    expect(slide()).toHaveProperty("transitionProperty", "right");
+    observer.observe(view.panel()!);
+    await expectOut(view, true);
+    expect(getComputedStyle(sheet()).boxShadow).not.toBe("none");
+
+    await movePointerTo(CHAT_POINT);
+    await vi.waitFor(() => expect(slide()?.effect?.getTiming().duration).toBe(200));
+    await slide()!.finished;
+    expect(Math.round(view.panel()!.getBoundingClientRect().left)).toBe(window.innerWidth);
+    expect(widths.size).toBe(1);
+    observer.disconnect();
   });
 
   it("stays after a press inside, and a click on the chat hides it", async () => {

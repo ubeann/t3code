@@ -235,6 +235,7 @@ import { useMediaQuery } from "../hooks/useMediaQuery";
 import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { PopoverCreateHandle } from "./ui/popover";
+import { PEEK_SLIDE_OUT_MS } from "./ui/sidebarPeek";
 import {
   selectThreadPanelOpen,
   selectThreadRightPanelState,
@@ -1357,16 +1358,19 @@ export default function ChatView(props: ChatViewProps) {
   });
   // Includes a glance, during which the stored panel stays closed.
   const rightPanelShown = rightPanelOverChat.shown;
-  const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
-    usePanelAnimationSettings();
+  const {
+    active: panelAnimationsActive,
+    durationMs: panelAnimationDurationMs,
+    prefersReducedMotion,
+  } = usePanelAnimationSettings();
   // `usePanelPresence` keeps the last open value and compares it by identity, so it takes the
   // store's own object. An object built in this render is new each time, and renders forever.
   const rightPanelPresence = usePanelPresence(
     rightPanelShown && activeThreadRef !== null,
     storedRightPanelState,
-    panelAnimationsActive,
+    rightPanelOverChat.over ? !prefersReducedMotion : panelAnimationsActive,
     activeThreadKey,
-    panelAnimationDurationMs,
+    rightPanelOverChat.over ? PEEK_SLIDE_OUT_MS : panelAnimationDurationMs,
   );
   const rightPanelParked =
     rightPanelOverChat.keepsMounted &&
@@ -4175,6 +4179,7 @@ export default function ChatView(props: ChatViewProps) {
     threadPanelShortcutLabel: shortcutLabelForCommand(keybindings, "threadPanel.toggle"),
     rightPanelAvailable: activeProject !== null,
     rightPanelOpen,
+    rightPanelGlancing: rightPanelOverChat.glancing,
     rightPanelUnseen: rightPanelOverChat.unseen,
     rightPanelToggleRef: rightPanelOverChat.toggleRef,
     rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
@@ -4227,7 +4232,9 @@ export default function ChatView(props: ChatViewProps) {
     <div
       ref={setWorkspaceLayoutElement}
       className={cn(
-        "relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background",
+        "relative flex min-h-0 min-w-0 flex-1 bg-background",
+        // Focus must not scroll to a panel that slid out over the chat.
+        rightPanelOverChat.over ? "overflow-clip" : "overflow-hidden",
         // A window drag region takes the pointer from whatever covers it.
         rightPanelOverChat.glancing && "[&_.drag-region]:[-webkit-app-region:initial]!",
       )}

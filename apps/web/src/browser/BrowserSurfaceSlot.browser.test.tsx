@@ -5,7 +5,7 @@ import { page } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { RightPanelSheet } from "../components/RightPanelSheet";
-import { BrowserSurfaceSlot } from "./BrowserSurfaceSlot";
+import { BrowserSurfacePlaceContext, BrowserSurfaceSlot } from "./BrowserSurfaceSlot";
 import { browserSurfaceElementId, useBrowserSurfaceStore } from "./browserSurfaceStore";
 
 it("presents a webview in the right panel sheet above the sheet, and its overlays above the webview", async () => {
@@ -39,4 +39,17 @@ it("presents a webview in the right panel sheet above the sheet, and its overlay
   await find.click();
   expect(onFind).toHaveBeenCalledOnce();
   expect(onClose).not.toHaveBeenCalled();
+});
+
+it("does not show a page that loads while its panel leaves", async () => {
+  const slot = (place: "sliding" | "leaving", visible: boolean) => (
+    <BrowserSurfacePlaceContext value={place}>
+      <BrowserSurfaceSlot tabId="cold-tab" visible={visible} className="h-40 w-40" />
+    </BrowserSurfacePlaceContext>
+  );
+  const isDrawn = () => useBrowserSurfaceStore.getState().byTabId["cold-tab"]?.visible;
+  await using screen = await render(slot("sliding", true));
+  expect(isDrawn()).toBe(true);
+  await screen.rerender(slot("leaving", false));
+  expect(isDrawn()).toBe(false);
 });

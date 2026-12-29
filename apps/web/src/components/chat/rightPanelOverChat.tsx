@@ -14,7 +14,7 @@ import {
 } from "~/rightPanelStore";
 import { dockFloatingPreviewInPanel } from "../preview/agentOpenedPreviews";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { createSidebarPeek, useSidebarPeekPhase } from "../ui/sidebarPeek";
+import { createSidebarPeek, useSidebarPeekShown } from "../ui/sidebarPeek";
 import { Toggle } from "../ui/toggle";
 import {
   enterRightPanelThread,
@@ -105,7 +105,7 @@ export function useRightPanelOverChat(input: RightPanelOverChatInput) {
     () => (canGlance && threadKey !== null ? peek.connect(() => {}, view) : undefined),
     [canGlance, peek, threadKey, view],
   );
-  const glancing = useSidebarPeekPhase(peek) === "shown" && canGlance;
+  const glancing = useSidebarPeekShown(peek) && canGlance;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hides the stored panel of a thread this window leaves
   useEffect(

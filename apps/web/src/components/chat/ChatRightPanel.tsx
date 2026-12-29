@@ -1,10 +1,13 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { CSSProperties } from "react";
+import { BrowserSurfacePlaceContext } from "../../browser/BrowserSurfaceSlot";
 import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import { cn } from "~/lib/utils";
 import { useThreadPreviewState } from "../../previewStateStore";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { RightPanelTabs, type RightPanelTabsProps } from "../RightPanelTabs";
+import { PEEK_SHEET, PEEK_SHEET_SHADOW } from "../ui/sidebarPeek";
 
 type ChatRightPanelProps = Omit<
   RightPanelTabsProps,
@@ -15,6 +18,7 @@ type ChatRightPanelProps = Omit<
   | "desktopByTabId"
   | "previewRuntimeTabId"
   | "widthStorageKey"
+  | "overChat"
 > & {
   readonly threadRef: ScopedThreadRef;
   readonly sheet: boolean;
@@ -60,27 +64,43 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
   const resolvePreviewRuntimeTabId = (tabId: string) =>
     previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId);
   if (!sheet) {
+    const out = tabs.open === true;
     return (
-      // Wraps both layouts, so pinning never remounts the content. It has no z-index: a stacking
-      // context would put the resize handle and the find bar under the browser page.
+      // Wraps both layouts, so pinning never remounts the content. It has no z-index and slides
+      // with `right`: a stacking context, which a transform also makes, would put the resize handle
+      // and the find bar under the browser page.
       <div
         ref={overChatRef}
         className={cn(
-          overChat ? "absolute inset-y-0 right-0 shadow-lg/5" : "contents",
+          overChat
+            ? [
+                "absolute inset-y-0 transition-[right] starting:-right-(--over-chat-width)",
+                PEEK_SHEET,
+                out
+                  ? ["right-0", PEEK_SHEET_SHADOW]
+                  : "pointer-events-none -right-(--over-chat-width)",
+              ]
+            : "contents",
           parked && "invisible",
         )}
-        data-right-panel-over-chat={overChat ? "" : undefined}
+        style={{ "--over-chat-width": `${inlineSize.width}px` } as CSSProperties}
+        data-right-panel-over-chat={overChat}
       >
-        <RightPanelTabs
-          {...tabs}
-          mode="inline"
-          maximized={maximized}
-          pinControl={pinControl}
-          inlineSize={inlineSize}
-          previewSessions={previewState.sessions}
-          desktopByTabId={previewState.desktopByTabId}
-          previewRuntimeTabId={resolvePreviewRuntimeTabId}
-        />
+        <BrowserSurfacePlaceContext
+          value={!overChat ? "still" : out || parked ? "sliding" : "leaving"}
+        >
+          <RightPanelTabs
+            {...tabs}
+            mode="inline"
+            maximized={maximized}
+            overChat={overChat}
+            pinControl={pinControl}
+            inlineSize={inlineSize}
+            previewSessions={previewState.sessions}
+            desktopByTabId={previewState.desktopByTabId}
+            previewRuntimeTabId={resolvePreviewRuntimeTabId}
+          />
+        </BrowserSurfacePlaceContext>
       </div>
     );
   }

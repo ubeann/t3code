@@ -17,6 +17,7 @@ import { cn } from "~/lib/utils";
 
 import { leaveBrowserSurface } from "./browserSurfaceFocus";
 import {
+  browserSurfaceAnchorName,
   browserSurfaceElementId,
   resolveBrowserSurfacePanelRect,
   useBrowserSurfaceStore,
@@ -432,7 +433,14 @@ export function HostedBrowserWebview(props: {
       ref={wrapperRef}
       id={browserSurfaceElementId(runtimeTabId)}
       className="fixed overflow-hidden bg-muted/35"
-      style={{ ...wrapperStyle, overscrollBehavior: "contain" }}
+      style={{
+        ...wrapperStyle,
+        // Without a slot of that name on screen, the measured position applies.
+        left: active
+          ? `anchor(${browserSurfaceAnchorName(runtimeTabId)} left, ${wrapperStyle.left}px)`
+          : wrapperStyle.left,
+        overscrollBehavior: "contain",
+      }}
       onScroll={syncContentPresentation}
       onMouseDown={preventThumbButtonFocus}
       onMouseUp={(event) => takeThumbButtonNavigation(event, navigateThumb)}
